@@ -9,6 +9,11 @@ TCP should work once you find their registers, and there's a tool for that in Se
 
 Everything runs on your own machine. Nothing is sent anywhere.
 
+<p>
+  <img src="docs/screenshot-desktop.png" alt="The dashboard on a computer: the total owing so far, the estimated monthly bill, and a bar per day of cost and credit" width="620">
+  <img src="docs/screenshot-phone.png" alt="The same dashboard on a phone" width="200">
+</p>
+
 > **Shared as-is.** This was written for one house and is shared in case it helps
 > yours. There is no support, no warranty, and no promise it is right for your
 > inverter or your tariff - check its figures against a real bill before trusting
