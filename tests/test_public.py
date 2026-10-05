@@ -7,7 +7,10 @@ would publish them in this file.
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -84,6 +87,69 @@ class CheckPublicTests(unittest.TestCase):
 
     def test_binary_files_are_checked_by_name_only(self):
         self.assertEqual(self.check("static/icon.png", None), [])
+
+
+class HistoryTests(unittest.TestCase):
+    """Emails already in the history, which checking the next commit cannot see.
+
+    The case that prompted this: merging a pull request on GitHub's website
+    signed the merge with the account's real email, after every check passed.
+    """
+
+    NOREPLY = "12345+someone@users.noreply.github.com"
+
+    def setUp(self):
+        self.repo = tempfile.mkdtemp()
+        self.git("init", "-q")
+
+    def tearDown(self):
+        shutil.rmtree(self.repo, ignore_errors=True)
+
+    def git(self, *args, author=None, committer=None):
+        env = dict(os.environ)
+        env.update({"GIT_AUTHOR_NAME": "someone", "GIT_COMMITTER_NAME": "someone",
+                    "GIT_AUTHOR_EMAIL": author or self.NOREPLY,
+                    "GIT_COMMITTER_EMAIL": committer or self.NOREPLY})
+        subprocess.run(["git", "-c", "commit.gpgsign=false"] + list(args), cwd=self.repo,
+                       env=env, check=True, capture_output=True)
+
+    def commit(self, **who):
+        self.git("commit", "-q", "--allow-empty", "-m", "x", **who)
+
+    def test_an_empty_repository_has_no_problems(self):
+        self.assertEqual(check_public.history_problems(self.repo), [])
+
+    def test_private_addresses_throughout_are_fine(self):
+        self.commit()
+        self.commit()
+        self.assertEqual(check_public.history_problems(self.repo), [])
+
+    def test_a_real_author_email_in_the_history_is_caught(self):
+        self.commit()
+        self.commit(author=FAKE_EMAIL)
+        problems = check_public.history_problems(self.repo)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(FAKE_EMAIL, problems[0])
+        self.assertIn("author", problems[0])
+
+    def test_a_real_committer_email_is_caught_too(self):
+        self.commit(committer=FAKE_EMAIL)
+        problems = check_public.history_problems(self.repo)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("committer", problems[0])
+
+    def test_a_website_merge_is_fine_once_github_keeps_the_email_private(self):
+        # GitHub commits web merges as noreply@github.com; the author is the
+        # account, which is fine once its email is set to private.
+        self.commit(committer="noreply" + "@" + "github.com")
+        self.assertEqual(check_public.history_problems(self.repo), [])
+
+    def test_other_branches_are_checked_not_just_the_current_one(self):
+        self.commit()
+        self.git("checkout", "-q", "-b", "side")
+        self.commit(author=FAKE_EMAIL)
+        self.git("checkout", "-q", "-")
+        self.assertTrue(check_public.history_problems(self.repo))
 
 
 class IgnoreListTests(unittest.TestCase):

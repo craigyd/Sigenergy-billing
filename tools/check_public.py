@@ -9,6 +9,9 @@ and reports:
 
 - a commit email that is not a private GitHub "noreply" one - it is published
   on every commit and practically impossible to take back
+- the same for every commit already in the history, on every branch - merging
+  a pull request on GitHub's website signs the merge with your real email
+  unless GitHub's "Keep my email addresses private" setting is on
 
 - files that should never leave your machine: your settings (config.json), your
   readings (*.db), where you deploy to (deploy-linux.local.ps1), keys
@@ -40,7 +43,9 @@ LAN_ADDRESS = re.compile(
     r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
     r"|192\.168\.\d{1,3}\.\d{1,3})\b")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
-ALLOWED_EMAIL = re.compile(r"@(?:example\.(?:com|org|net)|users\.noreply\.github\.com)$", re.I)
+# Placeholders, private GitHub addresses, and GitHub's own address on web merges.
+ALLOWED_EMAIL = re.compile(
+    r"(?:@(?:example\.(?:com|org|net)|users\.noreply\.github\.com)|^noreply@github\.com)$", re.I)
 WINDOWS_USER_FOLDER = re.compile(r"[A-Za-z]:\\+Users\\+[^\\\s\"']+", re.I)
 
 # Third-party files bundled as-is; their own text is not ours to judge.
@@ -108,6 +113,30 @@ def identity_problems(email):
     return []
 
 
+def history_problems(root=HERE):
+    """Every email already in the history - on every branch - not just the next one.
+
+    Checking only the configured email let a commit through that GitHub itself
+    made: merging a pull request on the website signs the merge with the
+    account's primary email unless GitHub is told to keep it private.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "log", "--all", "--format=%h%x09%an <%ae>%x09%cn <%ce>"],
+            cwd=root, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return []          # no commits yet
+    problems = []
+    for line in out.splitlines():
+        commit, author, committer = line.split("\t")
+        for role, who in (("author", author), ("committer", committer)):
+            email = who[who.rfind("<") + 1:-1]
+            if not ALLOWED_EMAIL.search(email):
+                problems.append("commit %s: %s is %s - published with the history"
+                                % (commit, role, who))
+    return problems
+
+
 def commit_email(root=HERE):
     try:
         return subprocess.run(["git", "config", "user.email"], cwd=root,
@@ -122,7 +151,7 @@ def main(argv=None):
                         help="an extra word that must not appear, e.g. your name")
     args = parser.parse_args(argv)
 
-    problems = identity_problems(commit_email())
+    problems = identity_problems(commit_email()) + history_problems()
     paths = files_to_publish()
     for rel in paths:
         problems += findings_for(rel, read_text(os.path.join(HERE, rel)), args.also)
