@@ -1,0 +1,358 @@
+/* Dashboard: live cycle total on top, daily bars underneath.
+   All fetches are relative, so this page works from any device on the network. */
+
+let chart = null;
+let currency = "$";
+let lastDays = [];
+// Remembered so the Dollars/kWh toggle cannot redraw a chart that refreshDaily
+// deliberately refused to draw.
+let lastImplausibleDays = 0;
+
+const $ = (id) => document.getElementById(id);
+
+function money(value) {
+  const sign = value < 0 ? "-" : "";
+  return sign + currency + Math.abs(value).toFixed(2);
+}
+
+function showBanner(kind, text) {
+  const banner = $("banner");
+  banner.className = "banner show " + kind;
+  banner.textContent = text;
+}
+
+function clearBanner() {
+  $("banner").className = "banner";
+}
+
+function setBadge(kind, text) {
+  const badge = $("status-badge");
+  badge.className = "badge " + kind;
+  badge.textContent = text;
+}
+
+async function getJson(url, options) {
+  const res = await fetch(url, options);
+  let body = null;
+  try {
+    body = await res.json();
+  } catch (err) {
+    throw new Error("The server sent something that was not JSON (HTTP " + res.status + ").");
+  }
+  if (!res.ok || body.ok === false) {
+    const error = new Error(body.error || "Request failed (HTTP " + res.status + ").");
+    error.status = res.status;
+    throw error;
+  }
+  return body;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function shortDate(iso) {
+  // "2026-10-05" -> "5 Oct". Built by hand rather than toLocaleDateString,
+  // which gives "5 Sept" in some browsers and "Oct 5" in others.
+  const [, month, day] = iso.split("-").map(Number);
+  return day + " " + MONTHS[month - 1];
+}
+
+function showProjection(projection, trustworthy) {
+  const line = $("projection");
+  const detail = $("projection-detail");
+  if (!trustworthy) {
+    line.textContent = "";
+    detail.textContent = "";
+    return;
+  }
+  if (!projection) {
+    // The first day of a cycle has no finished day to average yet.
+    line.textContent = "Estimated monthly bill: from tomorrow";
+    detail.textContent = "";
+    return;
+  }
+  // Plain text, same as the line above - the word "credit" says which way it goes.
+  const owing = projection.net >= 0;
+  line.textContent = "Estimated monthly bill: " + currency +
+    Math.abs(projection.net).toFixed(2) + (owing ? "" : " credit");
+  const perDay = currency + Math.abs(projection.daily_average).toFixed(2) +
+    (projection.daily_average < 0 ? " credit" : "");
+  detail.textContent = "Based on " + perDay + " a day over " + projection.days_used +
+    (projection.days_used === 1 ? " day" : " days");
+}
+
+/* --- live card --- */
+
+async function refreshLive() {
+  try {
+    const data = await getJson("/api/live");
+    currency = data.currency_symbol || "$";
+    document.title = data.retailer + " Usage";
+    $("page-title").textContent = data.retailer + " Usage";
+
+    const totals = data.totals;
+    const display = $("bill-display");
+    const credit = totals.net < 0;
+    // Readings that cannot be real must not be shown as a bill. A number on the
+    // screen is read as the answer no matter what the caption underneath says.
+    const trustworthy = totals.implausible_days === 0;
+
+    if (trustworthy) {
+      display.className = "bill-amount " + (credit ? "credit" : "payable");
+      display.textContent = (credit ? "-" : "") + currency + Math.abs(totals.net).toFixed(2);
+      // What has actually happened so far - the estimate is the line below.
+      const upTo = data.today ? data.today.day : data.cycle.end;
+      $("bill-subtext").textContent =
+        (credit ? "Credit so far" : "Owing so far") +
+        ", " + shortDate(data.cycle.start) + " to " + shortDate(upTo) +
+        (totals.days_without_data
+          ? " (" + totals.days_without_data + " day(s) not recorded)"
+          : "");
+    } else {
+      display.className = "bill-amount";
+      display.textContent = "--";
+      $("bill-subtext").textContent =
+        "No bill shown while the readings look wrong - see above.";
+    }
+    showProjection(trustworthy ? data.projection : undefined, trustworthy);
+
+    const kwh = (value) => (trustworthy ? value.toFixed(1) + " kWh" : "--");
+    const cash = (value) => (trustworthy ? money(value) : "--");
+
+    $("import-kwh").textContent = kwh(totals.import_kwh);
+    $("import-cost").textContent = trustworthy ? "+" + money(totals.import_cost) : "";
+    $("export-kwh").textContent = kwh(totals.export_kwh);
+    $("export-credit").textContent = trustworthy ? "-" + money(totals.export_credit) : "";
+    $("fixed-total").textContent = money(totals.fixed_charge);
+    $("cycle-days").textContent = totals.days + (totals.days === 1 ? " day" : " days") + " so far";
+
+    if (data.today) {
+      $("today-net").textContent = cash(data.today.net);
+      $("today-detail").textContent = trustworthy
+        ? data.today.import_kwh.toFixed(1) + " in / " + data.today.export_kwh.toFixed(1) + " out"
+        : "";
+    }
+
+    const reading = data.reading;
+    if (reading.import_total_kwh === null) {
+      $("counters").textContent = "none yet";
+    } else if (reading.reading_mode === "power") {
+      // In this mode the totals are this app's own running count, not something
+      // the inverter reports, so showing them as meter readings would mislead.
+      const flow = reading.power_kw === null ? "unknown"
+        : (reading.power_kw > 0 ? reading.power_kw.toFixed(2) + " kW from the grid"
+          : (reading.power_kw < 0 ? Math.abs(reading.power_kw).toFixed(2) + " kW to the grid"
+            : "nothing flowing"));
+      $("counters").textContent = "right now " + flow + " (added up here, not a meter total)";
+    } else {
+      $("counters").textContent = reading.import_total_kwh.toFixed(2) + " in / "
+        + reading.export_total_kwh.toFixed(2) + " out (lifetime)";
+    }
+    $("last-time").textContent = reading.at ? reading.at.replace("T", " ") : "never";
+    $("sample-count").textContent = reading.samples_stored;
+
+    // The banner is for problems only. What the app worked out about the
+    // registers is shown on Settings, where it explains the register boxes.
+    const sampler = data.sampler;
+    if (sampler.last_error) {
+      setBadge("problem", "METER ERROR");
+      showBanner("error", "Last meter read failed: " + sampler.last_error +
+        (sampler.consecutive_failures > 1 ? " (" + sampler.consecutive_failures + " in a row)" : ""));
+    } else if (totals.implausible_days > 0) {
+      setBadge("problem", "CHECK REGISTERS");
+      showBanner("error",
+        "These readings imply more power than any house uses, on " +
+        totals.implausible_days + (totals.implausible_days === 1 ? " day" : " days") +
+        ". The registers are almost certainly not the grid kWh totals - a clock or a " +
+        "serial number reads as a number too. Open Settings and use Find my registers. " +
+        "The figures below are not a real bill until that is sorted.");
+    } else if (reading.samples_stored === 0) {
+      setBadge("problem", "NO DATA YET");
+      showBanner("warn", "No readings stored yet. The first one arrives within a minute of starting.");
+    } else {
+      setBadge(credit ? "credit" : "payable", credit ? "NET CREDIT" : "NET PAYABLE");
+      clearBanner();
+    }
+  } catch (err) {
+    setBadge("problem", err.status === 409 ? "NOT SET UP" : "OFFLINE");
+    if (err.status === 409) {
+      showBanner("warn", err.message + " Open Settings to finish setting this up.");
+    } else {
+      showBanner("error", "Cannot reach the dashboard server: " + err.message);
+    }
+  }
+}
+
+/* --- daily chart --- */
+
+function buildChart(days, mode) {
+  const labels = days.map((d) => d.weekday + " " + d.day.slice(8));
+  const isMoney = mode === "money";
+
+  const upper = isMoney
+    ? days.map((d) => +(d.import_cost + d.fixed_charge).toFixed(2))
+    : days.map((d) => d.import_kwh);
+  const lower = isMoney
+    ? days.map((d) => -d.export_credit)
+    : days.map((d) => -d.export_kwh);
+  const net = days.map((d) => (isMoney ? d.net : d.import_kwh - d.export_kwh));
+
+  const data = {
+    labels,
+    datasets: [
+      {
+        label: isMoney ? "Cost (import + daily charge)" : "Imported kWh",
+        data: upper,
+        backgroundColor: "rgba(244, 63, 94, 0.65)",
+        borderColor: "#f43f5e",
+        borderWidth: 1,
+        stack: "flow",
+      },
+      {
+        label: isMoney ? "Credit (export)" : "Exported kWh",
+        data: lower,
+        backgroundColor: "rgba(16, 185, 129, 0.65)",
+        borderColor: "#10b981",
+        borderWidth: 1,
+        stack: "flow",
+      },
+      {
+        type: "line",
+        label: isMoney ? "Net for the day" : "Net kWh",
+        data: net,
+        borderColor: "#38bdf8",
+        backgroundColor: "#38bdf8",
+        borderWidth: 2,
+        pointRadius: 3,
+        tension: 0.2,
+      },
+    ],
+  };
+
+  const options = {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: "index", intersect: false },
+    scales: {
+      x: { stacked: true, grid: { color: "#1e293b" }, ticks: { color: "#94a3b8" } },
+      y: {
+        stacked: true,
+        grid: { color: "#1e293b" },
+        ticks: {
+          color: "#94a3b8",
+          callback: (value) => (isMoney ? currency + value : value + " kWh"),
+        },
+      },
+    },
+    plugins: {
+      legend: { labels: { color: "#cbd5e1", boxWidth: 12 } },
+      tooltip: {
+        callbacks: {
+          label: (ctx) => {
+            const value = ctx.parsed.y;
+            const text = isMoney ? money(value) : value.toFixed(2) + " kWh";
+            return ctx.dataset.label + ": " + text;
+          },
+          afterBody: (items) => {
+            const day = lastDays[items[0].dataIndex];
+            if (!day) return "";
+            const lines = [
+              "Peak in: " + day.peak_import_kwh.toFixed(2) + " kWh",
+              "Off-peak in: " + day.offpeak_import_kwh.toFixed(2) + " kWh",
+            ];
+            if (day.estimated) lines.push("Part of this day was estimated.");
+            return lines;
+          },
+        },
+      },
+    },
+  };
+
+  if (chart) chart.destroy();
+  chart = new Chart($("daily-chart").getContext("2d"), { type: "bar", data, options });
+}
+
+function buildTable(days) {
+  const body = $("daily-table").querySelector("tbody");
+  body.innerHTML = "";
+  days.forEach((day) => {
+    const row = document.createElement("tr");
+    if (day.estimated) row.className = "partial";
+    const cells = [
+      day.weekday + " " + day.day,
+      day.import_kwh.toFixed(2),
+      day.export_kwh.toFixed(2),
+      money(day.import_cost),
+      money(day.export_credit),
+      money(day.fixed_charge),
+      money(day.net),
+    ];
+    cells.forEach((text, index) => {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      if (index === 6) cell.className = day.net < 0 ? "net-credit" : "net-payable";
+      row.appendChild(cell);
+    });
+    body.appendChild(row);
+  });
+}
+
+async function refreshDaily() {
+  const cycle = $("cycle-select").value;
+  try {
+    const data = await getJson("/api/daily?cycle=" + encodeURIComponent(cycle));
+    currency = data.currency_symbol || currency;
+    lastDays = data.days;
+    $("chart-title").textContent = "Daily breakdown, " + data.cycle.start + " to " + data.cycle.end;
+
+    lastImplausibleDays = data.totals.implausible_days;
+    if (lastImplausibleDays > 0) {
+      if (chart) { chart.destroy(); chart = null; }
+      $("chart-note").textContent =
+        "No chart while the readings look wrong - a day of impossible numbers would " +
+        "flatten every real day into the axis. Fix the registers in Settings first.";
+      buildTable(data.days);
+      return;
+    }
+
+    buildChart(data.days, $("chart-mode").value);
+    buildTable(data.days);
+
+    const estimated = data.days.filter((d) => d.estimated).length;
+    const empty = data.totals.days_without_data;
+    const notes = [];
+    if (empty) notes.push(empty + (empty === 1 ? " day has" : " days have") +
+      " no readings at all - the dashboard was not running then, so those days are " +
+      "left out of the totals rather than billed as standing charges.");
+    if (estimated) notes.push(estimated + (estimated === 1 ? " day is" : " days are") +
+      " partly estimated across a gap in readings.");
+    $("chart-note").textContent = notes.join(" ");
+  } catch (err) {
+    $("chart-note").textContent = "Cannot load the daily breakdown: " + err.message;
+    if (chart) { chart.destroy(); chart = null; }
+  }
+}
+
+async function start() {
+  $("cycle-select").addEventListener("change", refreshDaily);
+  $("chart-mode").addEventListener("change", () => {
+    if (lastImplausibleDays > 0) return;
+    buildChart(lastDays, $("chart-mode").value);
+  });
+
+  let pollSeconds = 5;
+  try {
+    const cfg = await getJson("/api/config");
+    if (cfg.configured) pollSeconds = cfg.config.ui.poll_seconds || 5;
+  } catch (err) {
+    /* falls back to 5s; the live call reports the real problem */
+  }
+
+  await refreshLive();
+  await refreshDaily();
+  setInterval(refreshLive, pollSeconds * 1000);
+  // The daily chart changes far more slowly than the live figure.
+  setInterval(refreshDaily, Math.max(pollSeconds * 12, 60) * 1000);
+}
+
+start();

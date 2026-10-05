@@ -1,0 +1,17 @@
+# Never bake the live database or settings into the image - they live in the
+# data volume on the server, so a rebuild can never overwrite them.
+data/
+config.json
+deploy-linux.local.ps1
+.env
+config.json.bak
+config.json.tmp
+*.backup.db
+
+.venv/
+venv/
+legacy/
+deploy-staging/
+__pycache__/
+*.pyc
+.vs/

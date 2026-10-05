@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Usage</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <h1 id="page-title">Usage</h1>
+    <div class="controls">
+      <span class="badge" id="status-badge">Connecting...</span>
+      <a href="/settings"><button type="button">Settings</button></a>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="card">
+    <div class="bill-amount credit" id="bill-display">--</div>
+    <div class="subtext" id="bill-subtext">Loading this cycle...</div>
+    <div class="projection" id="projection"></div>
+    <div class="subtext" id="projection-detail"></div>
+
+    <div class="grid">
+      <div class="stat-box">
+        <div class="stat-label">Grid imported this cycle</div>
+        <div class="stat-value" id="import-kwh">-- kWh</div>
+        <div class="stat-note cost" id="import-cost">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Grid exported this cycle</div>
+        <div class="stat-value" id="export-kwh">-- kWh</div>
+        <div class="stat-note credit" id="export-credit">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Daily charges</div>
+        <div class="stat-value" id="fixed-total">--</div>
+        <div class="stat-note" id="cycle-days">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Today so far</div>
+        <div class="stat-value" id="today-net">--</div>
+        <div class="stat-note" id="today-detail">--</div>
+      </div>
+    </div>
+
+    <div class="footer">
+      Meter counters: <span id="counters">--</span> &bull;
+      last reading <span id="last-time">--</span> &bull;
+      <span id="sample-count">0</span> samples stored
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="chart-head">
+      <h2 id="chart-title">Daily breakdown</h2>
+      <div class="controls">
+        <select id="cycle-select">
+          <option value="current">This billing cycle</option>
+          <option value="previous">Previous billing cycle</option>
+          <option value="month">This calendar month</option>
+          <option value="last-month">Last calendar month</option>
+        </select>
+        <select id="chart-mode">
+          <option value="money">Dollars</option>
+          <option value="energy">kWh</option>
+        </select>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="daily-chart"></canvas></div>
+    <p class="hint" id="chart-note"></p>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Day by day table</summary>
+      <table id="daily-table">
+        <thead>
+          <tr>
+            <th>Day</th><th>Import kWh</th><th>Export kWh</th>
+            <th>Cost</th><th>Credit</th><th>Fixed</th><th>Net</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p class="hint">* means part of that day was estimated - the dashboard was not
+        running, or the meter counters reset, so that day's energy was spread across
+        the gap rather than measured minute by minute.</p>
+    </details>
+  </section>
+
+</div>
+
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script src="/static/dashboard.js"></script>
+</body>
+</html>

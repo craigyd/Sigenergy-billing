@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <h1>Settings</h1>
+    <a href="/"><button type="button">Back to dashboard</button></a>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="card">
+    <h2>Your retailer</h2>
+    <div class="row">
+      <div class="field">
+        <label for="retailer-name">Name shown on the dashboard</label>
+        <input id="retailer-name" type="text" placeholder="Power">
+      </div>
+      <div class="field">
+        <label for="currency-symbol">Currency symbol</label>
+        <input id="currency-symbol" type="text" maxlength="3" placeholder="$">
+      </div>
+      <div class="field">
+        <label for="cycle-start-day">Billing cycle starts on day</label>
+        <input id="cycle-start-day" type="number" min="1" max="28" step="1">
+        <p class="hint">1 to 28, so every month has one.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Your inverter</h2>
+    <div class="row">
+      <div class="field">
+        <label for="host">Address on your network</label>
+        <input id="host" type="text" placeholder="192.168.1.100">
+      </div>
+      <div class="field">
+        <label for="port">Modbus TCP port</label>
+        <input id="port" type="number" min="1" max="65535" step="1">
+      </div>
+      <div class="field">
+        <label for="device-id">Device (unit) id</label>
+        <input id="device-id" type="number" min="0" max="247" step="1">
+        <p class="hint">Often 1 for a single inverter, 247 for a whole-site meter.</p>
+      </div>
+    </div>
+
+    <h2 style="margin-top:20px">How to read your usage</h2>
+    <div class="field" style="max-width:520px">
+      <label for="reading-mode">Reading mode</label>
+      <select id="reading-mode">
+        <option value="counters">Lifetime kWh counters (preferred)</option>
+        <option value="power">Grid power, added up here</option>
+      </select>
+      <p class="hint" id="mode-hint"></p>
+    </div>
+
+    <div id="register-forms"></div>
+  </section>
+
+  <section class="card">
+    <h2>Find my registers</h2>
+    <p class="hint" style="margin-bottom:12px">
+      Step 1 lists every register the inverter will let you read. Step 2 watches the
+      ones you tick and reports which of them count upwards - the grid import and
+      export totals are the two that climb while you are drawing from, or sending to,
+      the grid.
+    </p>
+    <div class="row">
+      <div class="field">
+        <label for="scan-start">Scan from address</label>
+        <input id="scan-start" type="number" value="30000" step="1">
+      </div>
+      <div class="field">
+        <label for="scan-end">to address</label>
+        <input id="scan-end" type="number" value="30300" step="1">
+      </div>
+      <div class="field">
+        <label for="scan-function">Register type</label>
+        <select id="scan-function">
+          <option value="holding">Holding (function 3)</option>
+          <option value="input">Input (function 4)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="watch-seconds">Watch for (seconds)</label>
+        <input id="watch-seconds" type="number" value="60" min="5" max="300" step="5">
+      </div>
+    </div>
+    <div class="controls">
+      <button type="button" id="scan-btn">Scan range</button>
+      <button type="button" id="watch-btn" disabled>Watch ticked registers</button>
+      <button type="button" id="tick-all-btn" disabled>Tick all</button>
+      <span class="hint" id="scan-status"></span>
+    </div>
+    <div class="scan-results">
+      <table id="scan-table">
+        <thead>
+          <tr><th></th><th>Address</th><th>16-bit</th><th>32-bit</th><th>64-bit</th><th>Moved?</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Your tariff</h2>
+    <div class="row">
+      <div class="field">
+        <label for="daily-fixed">Daily fixed charge</label>
+        <input id="daily-fixed" type="number" step="0.0001" min="0">
+      </div>
+      <div class="field">
+        <label for="gst-included">Rates include GST?</label>
+        <select id="gst-included">
+          <option value="true">Yes, GST included</option>
+          <option value="false">No, GST excluded</option>
+        </select>
+        <p class="hint">A label only - the dashboard adds nothing either way.</p>
+      </div>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="peak-import">Peak import rate, per kWh</label>
+        <input id="peak-import" type="number" step="0.0001" min="0">
+      </div>
+      <div class="field">
+        <label for="peak-export">Peak export rate, per kWh</label>
+        <input id="peak-export" type="number" step="0.0001" min="0">
+      </div>
+      <div class="field">
+        <label for="offpeak-import">Off-peak import rate, per kWh</label>
+        <input id="offpeak-import" type="number" step="0.0001" min="0">
+      </div>
+      <div class="field">
+        <label for="offpeak-export">Off-peak export rate, per kWh</label>
+        <input id="offpeak-export" type="number" step="0.0001" min="0">
+      </div>
+    </div>
+
+    <h2 style="margin-top:20px">Peak windows</h2>
+    <p class="hint" style="margin-bottom:12px">
+      Any time not inside a window is charged at the off-peak rate. A window cannot
+      cross midnight, so for an evening-to-morning peak use two windows.
+      Leave this empty if you are on a single flat rate - then only the off-peak
+      rates above are ever used.
+    </p>
+    <div id="windows"></div>
+    <button type="button" id="add-window">Add a window</button>
+  </section>
+
+  <section class="card">
+    <h2>Find my energy counters</h2>
+    <p class="hint" id="found-counters" style="margin-bottom:12px"></p>
+    <p class="hint" style="margin-bottom:12px">
+      If your inverter keeps lifetime kWh totals but you do not know which register
+      is which, leave this recording. It watches a block of registers alongside the
+      grid power and works out which one climbs when you draw from the grid and
+      which climbs when you send to it. It cannot tell while the grid is idle - a
+      battery holding the house at zero leaves every grid counter flat - so it may
+      need to run until the evening.
+    </p>
+    <div class="row">
+      <div class="field">
+        <label for="learn-enabled">Record counters</label>
+        <select id="learn-enabled">
+          <option value="false">Off</option>
+          <option value="true">On, keep watching</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="learn-address">Block starts at</label>
+        <input id="learn-address" type="number" min="0" max="65535" step="1">
+      </div>
+      <div class="field">
+        <label for="learn-count">Registers to read</label>
+        <input id="learn-count" type="number" min="2" max="120" step="2">
+      </div>
+      <div class="field">
+        <label for="learn-words">Each value is</label>
+        <select id="learn-words">
+          <option value="1">1 register (16-bit)</option>
+          <option value="2">2 registers (32-bit)</option>
+          <option value="4">4 registers (64-bit)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="learn-scale">Multiply raw by</label>
+        <input id="learn-scale" type="number" step="0.0001">
+      </div>
+    </div>
+    <div class="controls">
+      <button type="button" id="identify-btn">What has it worked out?</button>
+      <button type="button" id="apply-counters-btn" disabled>Use these registers</button>
+      <button type="button" id="forget-log-btn">Start the recording over</button>
+    </div>
+    <p class="hint" id="identify-status"></p>
+    <div class="scan-results">
+      <table id="identify-table">
+        <thead>
+          <tr><th>Address</th><th>Total kWh</th><th>Moved</th>
+              <th>While importing</th><th>While exporting</th><th></th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Stored readings</h2>
+    <p class="hint" style="margin-bottom:12px">
+      If the registers turn out to have been wrong, the readings already stored were
+      wrong too, and they keep the dashboard flagged until they age out of the cycle.
+      Clearing them takes a backup into the <code>data</code> folder first, and checks
+      the backup really holds them before deleting anything.
+    </p>
+    <div class="controls">
+      <button type="button" id="forget-btn">Clear stored readings</button>
+      <span class="hint" id="forget-status"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>How often to read the meter</h2>
+    <div class="row">
+      <div class="field">
+        <label for="interval-seconds">Read the inverter every (seconds)</label>
+        <input id="interval-seconds" type="number" min="10" max="3600" step="5">
+        <p class="hint">60 is plenty. Shorter means finer peak/off-peak splitting.</p>
+      </div>
+      <div class="field">
+        <label for="poll-seconds">Dashboard refreshes every (seconds)</label>
+        <input id="poll-seconds" type="number" min="1" max="600" step="1">
+      </div>
+      <div class="field">
+        <label for="max-kw">Most power this place could ever draw (kW)</label>
+        <input id="max-kw" type="number" min="0.1" max="10000" step="0.1">
+        <p class="hint">A sanity check, not a limit. Readings implying more than this
+          mean the registers are wrong, so no bill is shown until it is sorted. 30 suits
+          a normal house; raise it for three-phase or an EV charger.</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="sticky-actions">
+    <button type="button" class="primary" id="save-btn">Save settings</button>
+    <button type="button" id="reset-btn">Reload saved values</button>
+    <span class="hint" id="save-status"></span>
+  </div>
+
+</div>
+<script src="/static/settings.js"></script>
+</body>
+</html>

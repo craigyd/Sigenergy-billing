@@ -1,0 +1,37 @@
+services:
+  sigen-bill-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sigen-bill-dashboard:latest
+    container_name: sigen-bill-dashboard
+    # Passes `docker stop` through to the app so it shuts down cleanly.
+    init: true
+    # Run as the account that owns ./data on the host, so the database stays
+    # writable. deploy/remote.sh writes these into .env from `id -u` / `id -g`.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    ports:
+      - "5050:5000"          # http://<this box>:5050 - 5000 is the trading bot's
+    environment:
+      - TZ=${TZ:-Pacific/Auckland}
+      - DASHBOARD_CONFIG=/app/data/config.json
+      - PORT=5000
+    volumes:
+      - ./data:/app/data      # database, settings, backups - survives rebuilds
+    restart: unless-stopped   # back up after a crash or a reboot
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/settings', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# Deployed from Windows with deploy-linux.ps1. By hand on the box:
+#   docker compose up -d --build     rebuild and restart after a code change
+#   docker compose logs -f           follow the log
+#   docker compose down              stop it (data is kept)

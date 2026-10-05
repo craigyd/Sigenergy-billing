@@ -1,0 +1,65 @@
+{
+  "retailer": {
+    "name": "Power",
+    "currency_symbol": "$"
+  },
+  "inverter": {
+    "host": "192.168.1.100",
+    "port": 502,
+    "device_id": 247,
+    "reading_mode": "counters",
+    "registers": {
+      "grid_import_kwh": {
+        "address": 30216,
+        "words": 4,
+        "scale": 0.01,
+        "signed": false,
+        "function": "holding"
+      },
+      "grid_export_kwh": {
+        "address": 30220,
+        "words": 4,
+        "scale": 0.01,
+        "signed": false,
+        "function": "holding"
+      },
+      "grid_power_kw": {
+        "address": 30005,
+        "words": 2,
+        "scale": 0.001,
+        "signed": true,
+        "function": "holding",
+        "import_is_positive": true
+      }
+    },
+    "learn_counters": {
+      "enabled": false,
+      "address": 30200,
+      "count": 40,
+      "words": 4,
+      "scale": 0.01
+    }
+  },
+  "tariff": {
+    "gst_included": true,
+    "daily_fixed": 1.78,
+    "rates": {
+      "peak": { "import": 0.4502, "export": 0.21 },
+      "offpeak": { "import": 0.2958, "export": 0.16 }
+    },
+    "peak_windows": [
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "from": "07:00", "to": "11:00" },
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "from": "17:00", "to": "21:00" }
+    ]
+  },
+  "billing": {
+    "cycle_start_day": 1
+  },
+  "sampling": {
+    "interval_seconds": 60,
+    "max_kw": 30
+  },
+  "ui": {
+    "poll_seconds": 5
+  }
+}
