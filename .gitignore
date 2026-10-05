@@ -1,0 +1,22 @@
+# --- Your own setup and your own data. Never publish these. ---
+# Your inverter's address, your tariff and your billing day.
+config.json
+config.json.bak
+config.json.tmp
+# Every reading the dashboard has ever taken, plus its backups and logs.
+data/
+*.db
+*.db-wal
+*.db-shm
+# Where your copy deploys to (your Linux box's address and username).
+deploy-linux.local.ps1
+.env
+
+# --- Not useful to anyone else. ---
+legacy/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.vs/
+deploy-staging/

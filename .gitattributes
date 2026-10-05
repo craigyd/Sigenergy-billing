@@ -1,0 +1,20 @@
+# Line endings pinned per file type, whatever each person's git settings say.
+# Two files here break if git "helpfully" converts them:
+#   - shell scripts run by bash on Linux: a Windows CR fails with
+#     "$'\r': command not found"
+#   - batch files run by cmd: Unix endings make it mis-read multi-line blocks
+* text=auto
+*.sh   text eol=lf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+Dockerfile text eol=lf
+*.yml  text eol=lf
+
+# Bundled third-party code: store and check out exactly as shipped.
+static/vendor/*.js -text
+
+# Never text.
+*.db  binary
+*.png binary
+*.ico binary
