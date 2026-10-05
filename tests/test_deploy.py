@@ -212,7 +212,9 @@ class LinuxFileTests(unittest.TestCase):
         """Not "restart what it stopped" - on 3 October that was nothing, because
         the Windows service had already died, and the failed move left nothing
         recording. It must check the outcome instead."""
-        body = read("deploy-linux.ps1").decode()
+        # Line endings normalised: .gitattributes checks .ps1 out with Windows
+        # endings, so a search for "\n" alone passed here and failed in a clone.
+        body = read("deploy-linux.ps1").decode().replace("\r\n", "\n")
         catch = body[body.index("catch {\n    Fail"):]
         self.assertIn("Ensure-Recording", catch)
         self.assertNotIn("stoppedService", body)
