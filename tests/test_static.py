@@ -91,6 +91,109 @@ class ScriptParseTests(unittest.TestCase):
                     index += 1
 
 
+def _function_source(body, name):
+    """The text of one top-level `function name(...) {...}` in a script."""
+    start = body.index("function %s(" % name)
+    return body[start:body.index("\n}\n", start) + 2]
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class PeriodTotalTests(unittest.TestCase):
+    """The total under the chart, which is read off against a real invoice."""
+
+    def show(self, days, totals):
+        with open(os.path.join(STATIC, "dashboard.js"), encoding="utf-8") as fh:
+            body = fh.read()
+        months = body[body.index("const MONTHS"):body.index("];", body.index("const MONTHS")) + 2]
+        script = "\n".join([
+            'let currency = "$";', months,
+            "const shown = {};",
+            "const $ = (id) => (shown[id] = shown[id] || {textContent: ''});",
+            _function_source(body, "shortDate"),
+            _function_source(body, "showPeriodTotal"),
+            "showPeriodTotal(%s, %s);" % (json.dumps(days), json.dumps(totals)),
+            "console.log(JSON.stringify([shown['period-total'].textContent,"
+            " shown['period-total-detail'].textContent]));",
+        ])
+        result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    @staticmethod
+    def day(iso, no_data=False):
+        return {"day": iso, "no_data": no_data}
+
+    @staticmethod
+    def totals(net, implausible=0):
+        return {"net": net, "import_kwh": 16.25, "export_kwh": 76.17,
+                "implausible_days": implausible}
+
+    def test_a_credit_says_credit(self):
+        line, detail = self.show([self.day("2026-10-01"), self.day("2026-10-14")],
+                                 self.totals(-15.14))
+        self.assertEqual(line, "Total, 1 Oct to 14 Oct: $15.14 credit")
+        self.assertEqual(detail, "16.3 kWh in, 76.2 kWh out")
+
+    def test_owing_is_a_plain_amount(self):
+        line, _ = self.show([self.day("2026-09-25"), self.day("2026-09-30")], self.totals(0.15))
+        self.assertEqual(line, "Total, 25 Sep to 30 Sep: $0.15")
+
+    def test_the_dates_are_the_days_with_readings_not_the_whole_cycle(self):
+        # The first invoice started on the 25th; the cycle starts on the 1st.
+        days = [self.day("2026-09-%02d" % n, no_data=n < 25) for n in range(1, 31)]
+        line, _ = self.show(days, self.totals(0.15))
+        self.assertTrue(line.startswith("Total, 25 Sep to 30 Sep:"), line)
+
+    def test_one_day_is_not_written_as_a_range(self):
+        line, _ = self.show([self.day("2026-10-01")], self.totals(1.0))
+        self.assertEqual(line, "Total, 1 Oct: $1.00")
+
+    def test_nothing_is_shown_without_readings_or_with_impossible_ones(self):
+        self.assertEqual(self.show([self.day("2026-10-01", no_data=True)], self.totals(0)),
+                         ["", ""])
+        self.assertEqual(self.show([self.day("2026-10-01")], self.totals(5, implausible=1)),
+                         ["", ""])
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class ChartNoDataTests(unittest.TestCase):
+    """A day with no readings is drawn as nothing, not as a day that cost $0.
+
+    With the cycle on the 1st, the first invoice's month had 24 such days, and
+    the chart showed them as a flat line at zero.
+    """
+
+    def chart_data(self, mode):
+        with open(os.path.join(STATIC, "dashboard.js"), encoding="utf-8") as fh:
+            body = fh.read()
+        day = {"weekday": "Fri", "import_cost": 1.0, "fixed_charge": 1.78, "export_credit": 4.0,
+               "net": -1.22, "import_kwh": 2.0, "export_kwh": 20.0}
+        days = [dict(day, day="2026-09-24", no_data=True), dict(day, day="2026-09-25", no_data=False)]
+        script = "\n".join([
+            'let currency = "$"; let chart = null; let lastDays = [];',
+            "let drawn = null;",
+            "class Chart { constructor(ctx, cfg) { drawn = cfg; } destroy() {} }",
+            "const $ = () => ({ getContext: () => ({}) });",
+            _function_source(body, "money"),
+            _function_source(body, "buildChart"),
+            "buildChart(%s, %s);" % (json.dumps(days), json.dumps(mode)),
+            "console.log(JSON.stringify(drawn.data.datasets.map((d) => d.data)));",
+        ])
+        result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_a_day_without_readings_is_left_empty_in_dollars(self):
+        for series in self.chart_data("money"):
+            self.assertIsNone(series[0])
+            self.assertIsNotNone(series[1])
+
+    def test_and_in_kwh(self):
+        for series in self.chart_data("energy"):
+            self.assertIsNone(series[0])
+            self.assertIsNotNone(series[1])
+
+
 class PageWiringTests(unittest.TestCase):
     """Every element the scripts reach for has to exist on the page.
 

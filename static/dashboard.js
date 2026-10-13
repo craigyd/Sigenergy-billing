@@ -81,6 +81,26 @@ function showProjection(projection, trustworthy) {
     (projection.days_used === 1 ? " day" : " days");
 }
 
+function showPeriodTotal(days, totals) {
+  // The chart's own total, for whichever period is picked - so a past cycle can
+  // be read straight off against its invoice. Only the days that have readings
+  // count, the same as the bill the totals come from.
+  const line = $("period-total");
+  const detail = $("period-total-detail");
+  const recorded = days.filter((d) => !d.no_data);
+  if (!recorded.length || totals.implausible_days > 0) {
+    line.textContent = "";
+    detail.textContent = "";
+    return;
+  }
+  const first = shortDate(recorded[0].day);
+  const last = shortDate(recorded[recorded.length - 1].day);
+  line.textContent = "Total, " + (first === last ? first : first + " to " + last) + ": " +
+    currency + Math.abs(totals.net).toFixed(2) + (totals.net < 0 ? " credit" : "");
+  detail.textContent = totals.import_kwh.toFixed(1) + " kWh in, " +
+    totals.export_kwh.toFixed(1) + " kWh out";
+}
+
 /* --- live card --- */
 
 async function refreshLive() {
@@ -196,6 +216,11 @@ function buildChart(days, mode) {
     ? days.map((d) => -d.export_credit)
     : days.map((d) => -d.export_kwh);
   const net = days.map((d) => (isMoney ? d.net : d.import_kwh - d.export_kwh));
+  // A day with no readings was not free - nothing is known about it. Leave it
+  // empty rather than drawing it at zero, which reads as a day that cost nothing.
+  days.forEach((d, index) => {
+    if (d.no_data) upper[index] = lower[index] = net[index] = null;
+  });
 
   const data = {
     labels,
@@ -304,6 +329,7 @@ async function refreshDaily() {
     currency = data.currency_symbol || currency;
     lastDays = data.days;
     $("chart-title").textContent = "Daily breakdown, " + data.cycle.start + " to " + data.cycle.end;
+    showPeriodTotal(data.days, data.totals);
 
     lastImplausibleDays = data.totals.implausible_days;
     if (lastImplausibleDays > 0) {
@@ -329,6 +355,8 @@ async function refreshDaily() {
     $("chart-note").textContent = notes.join(" ");
   } catch (err) {
     $("chart-note").textContent = "Cannot load the daily breakdown: " + err.message;
+    $("period-total").textContent = "";
+    $("period-total-detail").textContent = "";
     if (chart) { chart.destroy(); chart = null; }
   }
 }
