@@ -89,6 +89,8 @@ class CheckPublicTests(unittest.TestCase):
         self.assertEqual(self.check("static/icon.png", None), [])
 
 
+@unittest.skipIf(shutil.which("git") is None,
+                 "git is not installed - the Docker image has none, and needs none")
 class HistoryTests(unittest.TestCase):
     """Emails already in the history, which checking the next commit cannot see.
 
