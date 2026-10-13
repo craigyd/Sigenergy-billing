@@ -162,6 +162,26 @@ Fill in:
 Press Save. The dashboard starts recording immediately, and the daily chart fills in
 as the days pass. A day only has figures for the time the dashboard was running.
 
+### Copying your rates from a bill
+
+The dashboard has one rate per band, so add up every line that bill charges per kWh
+in that band. On a New Zealand bill that usually means:
+
+- **Import:** lines/network charge + energy charge × (1 + losses) + Electricity
+  Authority levy. Losses show up as extra kWh on the energy line - 0.84 kWh of losses
+  on 16.84 kWh is 5%.
+- **Export:** the retailer's buy-back rate **plus** any network export credit. These are
+  easy to miss: a 21c buy-back with a 7c network credit is 28c.
+- **Daily charge:** every per-day line added together - network, metering, admin.
+- **Then add GST (× 1.15)** to all of them, exports included. GST is charged on the
+  bill's net, so it scales your credits too. The dashboard never adds GST itself.
+
+A worked example, before GST: peak import 20.95c network + 18c energy × 1.05 + 0.2c
+levy = 40.05c, so 46.06c with GST. Peak export 7c + 21c = 28c, so 32.2c.
+
+Your inverter's meter can read a few percent differently from the retailer's, so
+expect the dashboard to land close to the bill, not on the cent.
+
 ## Two ways of reading your usage
 
 **Lifetime kWh counters** (preferred). Your inverter keeps running totals of everything
