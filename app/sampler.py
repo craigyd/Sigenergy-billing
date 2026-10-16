@@ -88,12 +88,27 @@ class Sampler:
             totals = self._sample_power(cfg, now)
         else:
             totals = meter.read_totals(cfg)
-            store.add_sample(now, totals["import_total"], totals["export_total"])
+            store.add_sample(now, totals["import_total"], totals["export_total"],
+                             power_kw=self._live_power(cfg))
         with self._lock:
             self.last_ok_at = now
             self.last_error = None
             self.consecutive_failures = 0
         return totals
+
+    @staticmethod
+    def _live_power(cfg):
+        """Grid power right now, for the status line only - or None.
+
+        In counter mode the bill comes from the counters, so a failed power read
+        must not cost the counter reading that was just taken.
+        """
+        if "grid_power_kw" not in cfg["inverter"]["registers"]:
+            return None
+        try:
+            return meter.read_power(cfg)
+        except Exception:
+            return None
 
     def _sample_power(self, cfg, now):
         """Read grid power and add the energy since the last reading to the totals.

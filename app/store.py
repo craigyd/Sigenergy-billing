@@ -80,9 +80,9 @@ def init():
 def add_sample(moment, import_total, export_total, power_kw=None):
     """Record one reading. A second reading in the same second replaces the first.
 
-    `power_kw` is the instantaneous grid power, stored only in power-integration
-    mode. It is kept so the next interval can be integrated across a restart,
-    and so the dashboard can show what is flowing right now.
+    `power_kw` is the instantaneous grid power, where a power register is set.
+    Power-integration mode needs it to integrate the next interval across a
+    restart; in both modes it is what the dashboard shows as flowing right now.
     """
     conn = _connect()
     conn.execute(

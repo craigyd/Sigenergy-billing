@@ -168,14 +168,68 @@ class CounterModeTests(PowerSamplerTests):
         pass
 
 
+class CounterModeLivePowerTests(PowerSamplerTests):
+    """Counter mode also reads grid power, for the live status line only.
+
+    It is what shows the system is working when the vendor's cloud is down, and
+    it must never cost the counter reading the bill is made from.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.counters = {
+            "inverter": {"host": "10.0.0.1", "port": 502, "device_id": 1,
+                         "reading_mode": "counters",
+                         "registers": dict(POWER_CONFIG["inverter"]["registers"])},
+            "sampling": {"interval_seconds": 60, "max_kw": 30},
+        }
+        config.load = lambda force=False: self.counters
+        self._old_totals = meter.read_totals
+        meter.read_totals = lambda cfg: {"import_total": 100.0, "export_total": 50.0}
+
+    def tearDown(self):
+        meter.read_totals = self._old_totals
+        super().tearDown()
+
+    def test_the_power_is_stored_with_the_counters(self):
+        self.power = -3.2
+        self.sampler.sample_once()
+        latest = store.latest()
+        self.assertAlmostEqual(latest["import_total"], 100.0)
+        self.assertAlmostEqual(latest["power_kw"], -3.2)
+
+    def test_a_failed_power_read_still_stores_the_counters(self):
+        def refuse(cfg):
+            raise meter.MeterError("Grid power: refused")
+        meter.read_power = refuse
+        self.sampler.sample_once()
+        latest = store.latest()
+        self.assertAlmostEqual(latest["export_total"], 50.0)
+        self.assertIsNone(latest["power_kw"])
+        self.assertIsNone(self.sampler.status()["last_error"],
+                          "the bill's reading worked, so this is not a meter error")
+
+    def test_no_power_register_means_no_power_read(self):
+        del self.counters["inverter"]["registers"]["grid_power_kw"]
+        calls = []
+        meter.read_power = lambda cfg: calls.append(cfg) or 1.0
+        self.sampler.sample_once()
+        self.assertEqual(calls, [])
+        self.assertIsNone(store.latest()["power_kw"])
+
+
 def load_tests(loader, tests, pattern):
-    """Only run CounterModeTests' own checks, not the inherited power ones."""
+    """Only run the counter-mode classes' own checks, not the inherited power ones."""
     suite = unittest.TestSuite()
     suite.addTests(loader.loadTestsFromTestCase(PowerSamplerTests))
     suite.addTests(loader.loadTestsFromTestCase(PowerSignTests))
     suite.addTests(loader.loadTestsFromTestCase(SingleInstanceTests))
     for name in ["test_counter_mode_stores_the_counters_and_no_power"]:
         suite.addTest(CounterModeTests(name))
+    for name in ["test_the_power_is_stored_with_the_counters",
+                 "test_a_failed_power_read_still_stores_the_counters",
+                 "test_no_power_register_means_no_power_read"]:
+        suite.addTest(CounterModeLivePowerTests(name))
     return suite
 
 

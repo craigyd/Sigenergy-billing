@@ -72,6 +72,17 @@ a { color: var(--accent); }
   letter-spacing: 0.5px;
 }
 
+/* Live inverter status: a dot and what is flowing, plain text beside the badge. */
+.live { font-size: 13px; color: var(--text); white-space: nowrap; }
+.live:empty { display: none; }
+.live::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  margin-right: 6px; vertical-align: 1px; background: var(--muted);
+}
+.live.ok::before { background: var(--credit); box-shadow: 0 0 6px var(--credit); }
+.live.down { color: var(--payable); }
+.live.down::before { background: var(--payable); }
+
 .badge.credit { background: #064e3b; color: #34d399; }
 .badge.payable { background: #881337; color: #fda4af; }
 .badge.problem { background: #451a03; color: var(--warn); }

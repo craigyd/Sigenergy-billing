@@ -212,6 +212,24 @@ def _found_counters():
     }
 
 
+def _live_status(latest, interval_seconds, now=None):
+    """Is the inverter being read right now, and what is flowing?
+
+    Judged by the age of the last stored reading, not by whether the last
+    attempt failed: one refused read is routine, and the question being
+    answered is whether readings are still arriving. Three missed intervals -
+    and never under three minutes, so a register scan holding the sampler off
+    does not show as an outage - is when the answer becomes no.
+    """
+    if latest is None:
+        return {"state": "waiting", "age_seconds": None, "power_kw": None}
+    now = now or datetime.now()
+    age = max(0, int((now - latest["at"]).total_seconds()))
+    fresh = age <= max(3 * interval_seconds, 180)
+    return {"state": "ok" if fresh else "down", "age_seconds": age,
+            "power_kw": latest["power_kw"] if fresh else None}
+
+
 @api.get("/live")
 def live():
     try:
@@ -241,6 +259,7 @@ def live():
         "today": {k: v for k, v in today_row.items() if k != "exact"} if today_row else None,
         "totals": _totals(rows),
         "projection": _projection(rows, start, end),
+        "status": _live_status(latest, cfg["sampling"]["interval_seconds"]),
         "sampler": sampler.status(),
     })
 

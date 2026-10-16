@@ -156,6 +156,50 @@ class PeriodTotalTests(unittest.TestCase):
 
 
 @unittest.skipIf(_node() is None, "node is not installed")
+class LiveTextTests(unittest.TestCase):
+    """The status beside the badge, which says whether the house is being read."""
+
+    def text(self, status):
+        with open(os.path.join(STATIC, "dashboard.js"), encoding="utf-8") as fh:
+            body = fh.read()
+        script = "\n".join([
+            _function_source(body, "liveText"),
+            "console.log(JSON.stringify(liveText(%s)));" % json.dumps(status),
+        ])
+        result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shown = json.loads(result.stdout)
+        return shown["kind"], shown["text"]
+
+    @staticmethod
+    def ok(power_kw):
+        return {"state": "ok", "age_seconds": 20, "power_kw": power_kw}
+
+    def test_exporting(self):
+        self.assertEqual(self.text(self.ok(-3.24)), ("ok", "Exporting 3.2 kW"))
+
+    def test_importing(self):
+        self.assertEqual(self.text(self.ok(0.46)), ("ok", "Importing 0.5 kW"))
+
+    def test_a_battery_holding_the_grid_near_zero_is_idle(self):
+        self.assertEqual(self.text(self.ok(0.03)), ("ok", "Grid idle"))
+        self.assertEqual(self.text(self.ok(-0.04)), ("ok", "Grid idle"))
+
+    def test_no_power_register_still_says_it_is_being_read(self):
+        self.assertEqual(self.text(self.ok(None)), ("ok", "Online"))
+
+    def test_offline_says_for_how_long(self):
+        self.assertEqual(self.text({"state": "down", "age_seconds": 300, "power_kw": None}),
+                         ("down", "Offline 5 min"))
+        self.assertEqual(self.text({"state": "down", "age_seconds": 7200, "power_kw": None}),
+                         ("down", "Offline 2 h"))
+
+    def test_nothing_before_the_first_reading_or_when_the_server_is_gone(self):
+        self.assertEqual(self.text({"state": "waiting"}), ("", ""))
+        self.assertEqual(self.text(None), ("", ""))
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
 class ChartNoDataTests(unittest.TestCase):
     """A day with no readings is drawn as nothing, not as a day that cost $0.
 
