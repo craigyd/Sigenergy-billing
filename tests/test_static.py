@@ -97,62 +97,178 @@ def _function_source(body, name):
     return body[start:body.index("\n}\n", start) + 2]
 
 
+def _run_script(body, functions, call, pre=()):
+    """Run some of dashboard.js's own functions under node; returns the printed JSON."""
+    months = body[body.index("const MONTHS"):body.index("];", body.index("const MONTHS")) + 2]
+    script = "\n".join(['let currency = "$";', months] + list(pre)
+                       + [_function_source(body, name) for name in functions]
+                       + ["console.log(JSON.stringify(%s));" % call])
+    result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+def _dashboard():
+    with open(os.path.join(STATIC, "dashboard.js"), encoding="utf-8") as fh:
+        return fh.read()
+
+
 @unittest.skipIf(_node() is None, "node is not installed")
 class PeriodTotalTests(unittest.TestCase):
     """The total under the chart, which is read off against a real invoice."""
 
-    def show(self, days, totals):
-        with open(os.path.join(STATIC, "dashboard.js"), encoding="utf-8") as fh:
-            body = fh.read()
-        months = body[body.index("const MONTHS"):body.index("];", body.index("const MONTHS")) + 2]
-        script = "\n".join([
-            'let currency = "$";', months,
-            "const shown = {};",
-            "const $ = (id) => (shown[id] = shown[id] || {textContent: ''});",
-            _function_source(body, "shortDate"),
-            _function_source(body, "showPeriodTotal"),
-            "showPeriodTotal(%s, %s);" % (json.dumps(days), json.dumps(totals)),
-            "console.log(JSON.stringify([shown['period-total'].textContent,"
-            " shown['period-total-detail'].textContent]));",
-        ])
-        result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+    def show(self, totals):
+        return _run_script(
+            _dashboard(), ["shortDate", "showPeriodTotal"],
+            "(showPeriodTotal(%s), [shown['period-total'].textContent,"
+            " shown['period-total-detail'].textContent])" % json.dumps(totals),
+            pre=["const shown = {};",
+                 "const $ = (id) => (shown[id] = shown[id] || {textContent: ''});"])
 
     @staticmethod
-    def day(iso, no_data=False):
-        return {"day": iso, "no_data": no_data}
-
-    @staticmethod
-    def totals(net, implausible=0):
-        return {"net": net, "import_kwh": 16.25, "export_kwh": 76.17,
-                "implausible_days": implausible}
+    def totals(net, first="2026-09-25", last="2026-09-30", days=6, implausible=0):
+        return {"net": net, "import_kwh": 16.25, "export_kwh": 76.17, "days": days,
+                "first_day": first, "last_day": last, "implausible_days": implausible}
 
     def test_a_credit_says_credit(self):
-        line, detail = self.show([self.day("2026-10-01"), self.day("2026-10-14")],
-                                 self.totals(-15.14))
+        line, detail = self.show(self.totals(-15.14, "2026-10-01", "2026-10-14"))
         self.assertEqual(line, "Total, 1 Oct to 14 Oct: $15.14 credit")
         self.assertEqual(detail, "16.3 kWh in, 76.2 kWh out")
 
     def test_owing_is_a_plain_amount(self):
-        line, _ = self.show([self.day("2026-09-25"), self.day("2026-09-30")], self.totals(0.15))
+        line, _ = self.show(self.totals(0.15))
         self.assertEqual(line, "Total, 25 Sep to 30 Sep: $0.15")
 
-    def test_the_dates_are_the_days_with_readings_not_the_whole_cycle(self):
-        # The first invoice started on the 25th; the cycle starts on the 1st.
-        days = [self.day("2026-09-%02d" % n, no_data=n < 25) for n in range(1, 31)]
-        line, _ = self.show(days, self.totals(0.15))
-        self.assertTrue(line.startswith("Total, 25 Sep to 30 Sep:"), line)
-
     def test_one_day_is_not_written_as_a_range(self):
-        line, _ = self.show([self.day("2026-10-01")], self.totals(1.0))
+        line, _ = self.show(self.totals(1.0, "2026-10-01", "2026-10-01", days=1))
         self.assertEqual(line, "Total, 1 Oct: $1.00")
 
     def test_nothing_is_shown_without_readings_or_with_impossible_ones(self):
-        self.assertEqual(self.show([self.day("2026-10-01", no_data=True)], self.totals(0)),
-                         ["", ""])
-        self.assertEqual(self.show([self.day("2026-10-01")], self.totals(5, implausible=1)),
-                         ["", ""])
+        self.assertEqual(self.show(self.totals(0, None, None, days=0)), ["", ""])
+        self.assertEqual(self.show(self.totals(5, implausible=1)), ["", ""])
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class HistoryTextTests(unittest.TestCase):
+    """The running total, the month names and the list of periods to pick from."""
+
+    def call(self, functions, call):
+        return _run_script(_dashboard(), functions, call)
+
+    def since(self, all_time, this_year=2026):
+        return self.call(["shortDate", "sinceText"],
+                         "sinceText(%s, %d)" % (json.dumps(all_time), this_year))
+
+    @staticmethod
+    def all_time(net, first="2026-09-25", days=58, implausible=0):
+        return {"net": net, "first_day": first, "days": days, "implausible_days": implausible}
+
+    def test_the_running_total_in_credit(self):
+        self.assertEqual(self.since(self.all_time(-58.93)), "Since 25 Sep: $58.93 credit")
+
+    def test_the_running_total_owing(self):
+        self.assertEqual(self.since(self.all_time(12.5)), "Since 25 Sep: $12.50")
+
+    def test_a_start_in_an_earlier_year_says_which(self):
+        self.assertEqual(self.since(self.all_time(-58.93), this_year=2027),
+                         "Since 25 Sep 2026: $58.93 credit")
+
+    def test_no_running_total_without_readings_or_with_impossible_ones(self):
+        self.assertEqual(self.since(self.all_time(0, days=0)), "")
+        self.assertEqual(self.since(self.all_time(-5, implausible=1)), "")
+        self.assertEqual(self.since(None), "")
+
+    def name(self, start, end):
+        return self.call(["shortDate", "cycleName"],
+                         "cycleName(%s, %s)" % (json.dumps(start), json.dumps(end)))
+
+    def test_calendar_cycles_are_named_by_month(self):
+        self.assertEqual(self.name("2026-11-01", "2026-11-30"), "Nov 2026")
+
+    def test_other_cycles_are_named_by_their_dates(self):
+        self.assertEqual(self.name("2026-09-25", "2026-10-24"), "25 Sep to 24 Oct")
+
+    def options(self, cycles, start_day=1):
+        history = {"cycles": cycles, "cycle_start_day": start_day}
+        return self.call(["shortDate", "cycleName", "periodOptions"],
+                         "periodOptions(%s)" % json.dumps(history))
+
+    @staticmethod
+    def cycle(month, days):
+        last = {9: 30, 10: 31, 11: 30, 12: 31}[month]
+        return {"start": "2026-%02d-01" % month, "end": "2026-%02d-%02d" % (month, last),
+                "days": days}
+
+    def test_every_month_newest_first_then_all_time(self):
+        found = self.options([self.cycle(9, 6), self.cycle(10, 31), self.cycle(11, 21)])
+        self.assertEqual(found, [
+            {"value": "current", "text": "Nov 2026"},
+            {"value": "2026-10-01", "text": "Oct 2026"},
+            {"value": "2026-09-01", "text": "Sep 2026"},
+            {"value": "all", "text": "All time"},
+        ])
+
+    def test_a_new_month_is_listed_before_its_first_reading(self):
+        found = self.options([self.cycle(11, 30), self.cycle(12, 0)])
+        self.assertEqual(found[0], {"value": "current", "text": "Dec 2026"})
+
+    def test_an_older_month_with_no_readings_is_left_out(self):
+        found = self.options([self.cycle(9, 6), self.cycle(10, 0), self.cycle(11, 21)])
+        self.assertEqual([o["text"] for o in found], ["Nov 2026", "Sep 2026", "All time"])
+
+    def test_calendar_months_are_offered_only_when_cycles_are_not_months(self):
+        cycles = [{"start": "2026-10-25", "end": "2026-11-24", "days": 20}]
+        self.assertIn("month", [o["value"] for o in self.options(cycles, start_day=25)])
+        self.assertNotIn("month", [o["value"] for o in self.options([self.cycle(11, 21)])])
+
+    def test_before_any_readings_there_is_still_something_to_pick(self):
+        self.assertEqual(self.options([])[0], {"value": "current", "text": "This cycle"})
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class TableTotalTests(unittest.TestCase):
+    """The table's last row: what the period came to, export credit included."""
+
+    def rows(self, rows, totals):
+        dom = "\n".join([
+            "function element() { return { children: [], textContent: '', className: '',",
+            "  set innerHTML(v) { this.children = []; },",
+            "  appendChild(c) { this.children.push(c); } }; }",
+            "const document = { createElement: element };",
+            "const parts = { tbody: element(), tfoot: element() };",
+            "const $ = () => ({ querySelector: (name) => parts[name] });",
+            "const text = (part) => part.children.map((r) => r.children.map((c) => c.textContent));",
+            _function_source(_dashboard(), "money"),
+        ])
+        return _run_script(
+            _dashboard(), ["tableCells", "tableRow", "buildTable"],
+            "(buildTable(%s, %s), [text(parts.tbody), text(parts.tfoot)])"
+            % (json.dumps(rows), json.dumps(totals)), pre=[dom])
+
+    @staticmethod
+    def figures(net, credit, days=1, **extra):
+        return dict({"import_kwh": 10.0, "export_kwh": 100.0, "import_cost": 3.0,
+                     "export_credit": credit, "fixed_charge": 1.78, "net": net,
+                     "days": days}, **extra)
+
+    def test_the_total_row_carries_the_credit_earned(self):
+        body, foot = self.rows([self.figures(-5.0, 9.78, name="Mon 2026-10-05")],
+                               self.figures(-58.93, 201.85, days=58))
+        self.assertEqual(body, [["Mon 2026-10-05", "10.00", "100.00", "$3.00", "$9.78",
+                                 "$1.78", "-$5.00"]])
+        self.assertEqual(foot, [["Total", "10.00", "100.00", "$3.00", "$201.85",
+                                 "$1.78", "-$58.93"]])
+
+    def test_a_month_without_readings_has_no_row(self):
+        body, _ = self.rows([self.figures(0, 0, days=0, name="Aug 2026", no_data=True),
+                             self.figures(-5, 9, days=6, name="Sep 2026")],
+                            self.figures(-5, 9, days=6))
+        self.assertEqual([row[0] for row in body], ["Sep 2026"])
+
+    def test_no_total_row_without_readings(self):
+        _, foot = self.rows([], self.figures(0, 0, days=0))
+        self.assertEqual(foot, [])
 
 
 @unittest.skipIf(_node() is None, "node is not installed")

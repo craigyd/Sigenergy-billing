@@ -157,15 +157,100 @@ def _totals(rows):
     # Summed from the unrounded daily figures and rounded once, so the cycle
     # total does not drift from the sum of what the table shows, and cost minus
     # credit plus fixed always equals net.
-    money_keys = ["import_cost", "export_credit", "fixed_charge", "net"]
-    out = {key: round(sum(row["exact"][key] for row in rows), 2) for key in money_keys}
-    out["import_kwh"] = round(sum(row["exact"]["import_kwh"] for row in rows), 3)
-    out["export_kwh"] = round(sum(row["exact"]["export_kwh"] for row in rows), 3)
-    out["days"] = sum(1 for row in rows if not row["no_data"])
-    out["days_without_data"] = sum(1 for row in rows if row["no_data"])
+    return _rounded(_summarise(rows))
+
+
+_SUMMED = ("import_cost", "export_credit", "fixed_charge", "net", "import_kwh", "export_kwh")
+
+
+def _summarise(rows):
+    """One period's figures, unrounded, so periods can be added together exactly."""
+    recorded = [row for row in rows if not row["no_data"]]
+    return {
+        "exact": {key: sum(row["exact"][key] for row in rows) for key in _SUMMED},
+        "days": len(recorded),
+        "days_without_data": len(rows) - len(recorded),
+        "implausible_days": sum(1 for row in rows if row["implausible"]),
+        "first_day": recorded[0]["day"] if recorded else None,
+        "last_day": recorded[-1]["day"] if recorded else None,
+    }
+
+
+def _combine(summaries):
+    """Add period summaries together, in order, into one."""
+    recorded = [s for s in summaries if s["days"]]
+    return {
+        "exact": {key: sum(s["exact"][key] for s in summaries) for key in _SUMMED},
+        "days": sum(s["days"] for s in summaries),
+        "days_without_data": sum(s["days_without_data"] for s in summaries),
+        "implausible_days": sum(s["implausible_days"] for s in summaries),
+        "first_day": recorded[0]["first_day"] if recorded else None,
+        "last_day": recorded[-1]["last_day"] if recorded else None,
+    }
+
+
+def _rounded(summary):
+    """A summary as the browser gets it: money to the cent, rounded once."""
+    out = {key: round(summary["exact"][key], 2) for key in _SUMMED[:4]}
+    out["import_kwh"] = round(summary["exact"]["import_kwh"], 3)
+    out["export_kwh"] = round(summary["exact"]["export_kwh"], 3)
+    for key in ("days", "days_without_data", "implausible_days", "first_day", "last_day"):
+        out[key] = summary[key]
     out["status"] = "CREDIT" if out["net"] < 0 else "PAYABLE"
-    out["implausible_days"] = sum(1 for row in rows if row["implausible"])
     return out
+
+
+# Finished cycles priced once, not on every poll: pricing a whole year of
+# minute readings takes several seconds. Keyed by the settings that change the
+# price, and checked against the readings the cycle was priced from, so a new
+# rate or a backfilled import reprices it.
+_finished_cycles = {}
+
+
+def _cycle_summary(cfg, start, end, today=None):
+    today = today or date.today()
+    if end >= today:
+        return _summarise(_build_days(cfg, start, end))
+    pricing = repr((cfg["tariff"], cfg["sampling"]))
+    signature = store.samples_signature(start, end)
+    cached = _finished_cycles.get(start)
+    if cached and cached[0] == (pricing, end, signature):
+        return cached[1]
+    summary = _summarise(_build_days(cfg, start, end))
+    _finished_cycles[start] = ((pricing, end, signature), summary)
+    return summary
+
+
+def _history_cycles(cycle_start_day, first_day, today=None):
+    """[(start, end)] for every billing cycle from the first reading to today."""
+    today = today or date.today()
+    if first_day is None:
+        return []
+    cycles = []
+    start, end = billing.cycle_bounds(cycle_start_day, first_day)
+    while start <= today:
+        cycles.append((start, end))
+        start, end = billing.cycle_bounds(cycle_start_day, end + timedelta(days=1))
+    return cycles
+
+
+@api.get("/history")
+def history():
+    """Every billing cycle since the first reading, and the total of them all."""
+    try:
+        cfg = config.load()
+    except config.ConfigError as exc:
+        return _fail(str(exc), 409)
+    cycles = _history_cycles(cfg["billing"]["cycle_start_day"], store.first_sample_day())
+    summaries = [_cycle_summary(cfg, start, end) for start, end in cycles]
+    return jsonify({
+        "ok": True,
+        "currency_symbol": cfg["retailer"]["currency_symbol"],
+        "cycle_start_day": cfg["billing"]["cycle_start_day"],
+        "cycles": [dict(_rounded(summary), start=start.isoformat(), end=end.isoformat())
+                   for (start, end), summary in zip(cycles, summaries)],
+        "all_time": _rounded(_combine(summaries)),
+    })
 
 
 @api.get("/daily")

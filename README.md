@@ -273,9 +273,17 @@ them.
 ## The daily chart
 
 Cost sits above the axis, export credit below it, and a line across shows the net for
-each day. The two dropdowns switch between dollars and kWh, and between four ranges:
-this or the previous **billing cycle** (your cycle day to the day before it comes
-round again), and this or last **calendar month**.
+each day. The two dropdowns switch between dollars and kWh, and between every
+**billing cycle** since the first reading (your cycle day to the day before it comes
+round again) - plus this or last **calendar month** if your cycle does not start on
+the 1st. **All time** shows one bar per cycle, and the table's total row is what the
+whole history came to, including everything exporting has earned.
+
+Under the bill, **Since** is the running total from the first reading to now.
+
+Everything is priced at the rates in Settings *today*. If your rates change, past
+months are re-priced at the new ones too, so read an old month off against its own
+invoice before you change them.
 
 ## How a day is worked out
 

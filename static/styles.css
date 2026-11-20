@@ -158,6 +158,7 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--faint); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+tfoot td { font-weight: 700; border-top: 2px solid var(--line); border-bottom: none; }
 td.net-credit { color: var(--credit); }
 td.net-payable { color: var(--payable); }
 tr.partial td:first-child::after {

@@ -143,6 +143,30 @@ def count():
     return _connect().execute("SELECT COUNT(*) AS n FROM samples").fetchone()["n"]
 
 
+def first_sample_day():
+    """The local date of the earliest reading, or None before there is one."""
+    row = _connect().execute("SELECT MIN(ts) AS t FROM samples").fetchone()
+    return None if row["t"] is None else datetime.fromtimestamp(row["t"]).date()
+
+
+def samples_signature(start_day, end_day):
+    """Everything samples_between(start_day, end_day) would read, in three numbers.
+
+    The reading before the window, how many inside it, and the reading after
+    it. If none of these has changed, the window's figures have not either -
+    which lets a finished billing cycle be priced once instead of every poll.
+    """
+    start_ts = int(datetime.combine(start_day, datetime.min.time()).timestamp())
+    end_ts = int((datetime.combine(end_day, datetime.min.time())
+                  + timedelta(days=1)).timestamp())
+    row = _connect().execute(
+        "SELECT (SELECT MAX(ts) FROM samples WHERE ts < ?) AS before, "
+        "(SELECT COUNT(*) FROM samples WHERE ts >= ? AND ts < ?) AS inside, "
+        "(SELECT MIN(ts) FROM samples WHERE ts >= ?) AS after",
+        (start_ts, start_ts, end_ts, end_ts)).fetchone()
+    return (row["before"], row["inside"], row["after"])
+
+
 def set_note(key, value, moment):
     """Record something the app worked out, to tell the user about later."""
     conn = _connect()

@@ -104,24 +104,58 @@ function showLive(status) {
   element.textContent = shown.text;
 }
 
-function showPeriodTotal(days, totals) {
+function showPeriodTotal(totals) {
   // The chart's own total, for whichever period is picked - so a past cycle can
   // be read straight off against its invoice. Only the days that have readings
   // count, the same as the bill the totals come from.
   const line = $("period-total");
   const detail = $("period-total-detail");
-  const recorded = days.filter((d) => !d.no_data);
-  if (!recorded.length || totals.implausible_days > 0) {
+  if (!totals.days || totals.implausible_days > 0) {
     line.textContent = "";
     detail.textContent = "";
     return;
   }
-  const first = shortDate(recorded[0].day);
-  const last = shortDate(recorded[recorded.length - 1].day);
+  const first = shortDate(totals.first_day);
+  const last = shortDate(totals.last_day);
   line.textContent = "Total, " + (first === last ? first : first + " to " + last) + ": " +
     currency + Math.abs(totals.net).toFixed(2) + (totals.net < 0 ? " credit" : "");
   detail.textContent = totals.import_kwh.toFixed(1) + " kWh in, " +
     totals.export_kwh.toFixed(1) + " kWh out";
+}
+
+function cycleName(start, end) {
+  // "Nov 2026" when cycles are calendar months, "25 Sep to 24 Oct" otherwise.
+  const [year, month, day] = start.split("-").map(Number);
+  if (day === 1) return MONTHS[month - 1] + " " + year;
+  return shortDate(start) + " to " + shortDate(end);
+}
+
+function sinceText(allTime, thisYear) {
+  // The running total since the first reading, under the cycle's own figures.
+  if (!allTime || !allTime.days || allTime.implausible_days > 0) return "";
+  const year = Number(allTime.first_day.slice(0, 4));
+  const since = shortDate(allTime.first_day) + (year === thisYear ? "" : " " + year);
+  return "Since " + since + ": " + currency + Math.abs(allTime.net).toFixed(2) +
+    (allTime.net < 0 ? " credit" : "");
+}
+
+function periodOptions(history) {
+  // Every billing cycle with readings, newest first, then the whole history.
+  // The newest is the one running now, listed even before its first reading,
+  // and is "current" rather than its date, so a page left open across the end
+  // of a month moves on to the new one by itself.
+  const newestFirst = history.cycles.slice().reverse();
+  const options = newestFirst
+    .filter((c, index) => index === 0 || c.days > 0)
+    .map((c, index) => ({ value: index === 0 ? "current" : c.start,
+                          text: cycleName(c.start, c.end) }));
+  if (!options.length) options.push({ value: "current", text: "This cycle" });
+  if (history.cycle_start_day !== 1) {
+    options.push({ value: "month", text: "This calendar month" });
+    options.push({ value: "last-month", text: "Last calendar month" });
+  }
+  options.push({ value: "all", text: "All time" });
+  return options;
 }
 
 /* --- live card --- */
@@ -232,8 +266,9 @@ async function refreshLive() {
 /* --- daily chart --- */
 
 function buildChart(days, mode) {
-  const labels = days.map((d) => d.weekday + " " + d.day.slice(8));
+  const labels = days.map((d) => d.label);
   const isMoney = mode === "money";
+  const per = days.length && days[0].days !== undefined ? "month" : "day";
 
   const upper = isMoney
     ? days.map((d) => +(d.import_cost + d.fixed_charge).toFixed(2))
@@ -269,7 +304,7 @@ function buildChart(days, mode) {
       },
       {
         type: "line",
-        label: isMoney ? "Net for the day" : "Net kWh",
+        label: isMoney ? "Net for the " + per : "Net kWh",
         data: net,
         borderColor: "#38bdf8",
         backgroundColor: "#38bdf8",
@@ -307,6 +342,9 @@ function buildChart(days, mode) {
           afterBody: (items) => {
             const day = lastDays[items[0].dataIndex];
             if (!day) return "";
+            if (day.days !== undefined) {
+              return day.days + (day.days === 1 ? " day" : " days") + " recorded";
+            }
             const lines = [
               "Peak in: " + day.peak_import_kwh.toFixed(2) + " kWh",
               "Off-peak in: " + day.offpeak_import_kwh.toFixed(2) + " kWh",
@@ -323,39 +361,133 @@ function buildChart(days, mode) {
   chart = new Chart($("daily-chart").getContext("2d"), { type: "bar", data, options });
 }
 
-function buildTable(days) {
+function tableCells(name, figures) {
+  return [
+    name,
+    figures.import_kwh.toFixed(2),
+    figures.export_kwh.toFixed(2),
+    money(figures.import_cost),
+    money(figures.export_credit),
+    money(figures.fixed_charge),
+    money(figures.net),
+  ];
+}
+
+function tableRow(cells, net) {
+  const row = document.createElement("tr");
+  cells.forEach((text, index) => {
+    const cell = document.createElement("td");
+    cell.textContent = text;
+    if (index === 6) cell.className = net < 0 ? "net-credit" : "net-payable";
+    row.appendChild(cell);
+  });
+  return row;
+}
+
+function buildTable(days, totals) {
   const body = $("daily-table").querySelector("tbody");
   body.innerHTML = "";
   days.forEach((day) => {
-    const row = document.createElement("tr");
+    if (day.no_data && day.days !== undefined) return;   // a month with nothing in it
+    const row = tableRow(tableCells(day.name, day), day.net);
     if (day.estimated) row.className = "partial";
-    const cells = [
-      day.weekday + " " + day.day,
-      day.import_kwh.toFixed(2),
-      day.export_kwh.toFixed(2),
-      money(day.import_cost),
-      money(day.export_credit),
-      money(day.fixed_charge),
-      money(day.net),
-    ];
-    cells.forEach((text, index) => {
-      const cell = document.createElement("td");
-      cell.textContent = text;
-      if (index === 6) cell.className = day.net < 0 ? "net-credit" : "net-payable";
-      row.appendChild(cell);
-    });
     body.appendChild(row);
   });
+  // The total row: what the period came to, and what exporting earned in it.
+  const foot = $("daily-table").querySelector("tfoot");
+  foot.innerHTML = "";
+  if (totals && totals.days) foot.appendChild(tableRow(tableCells("Total", totals), totals.net));
+}
+
+function dayRows(days) {
+  return days.map((d) => Object.assign({}, d, {
+    label: d.weekday + " " + d.day.slice(8),
+    name: d.weekday + " " + d.day,
+  }));
+}
+
+function cycleRows(cycles) {
+  return cycles.map((c) => Object.assign({}, c, {
+    label: cycleName(c.start, c.end),
+    name: cycleName(c.start, c.end),
+    no_data: c.days === 0,
+    estimated: false,
+  }));
+}
+
+/* --- history: every cycle, and the running total --- */
+
+let lastHistory = null;
+let lastOptionsKey = "";
+
+function fillPeriods(history) {
+  const select = $("cycle-select");
+  const options = periodOptions(history);
+  const key = JSON.stringify(options);
+  if (key === lastOptionsKey) return;     // rebuilding would close an open list
+  lastOptionsKey = key;
+  const chosen = select.value;
+  select.innerHTML = "";
+  options.forEach((option) => {
+    const element = document.createElement("option");
+    element.value = option.value;
+    element.textContent = option.text;
+    select.appendChild(element);
+  });
+  select.value = options.some((o) => o.value === chosen) ? chosen : "current";
+}
+
+async function refreshHistory() {
+  try {
+    const history = await getJson("/api/history");
+    currency = history.currency_symbol || currency;
+    lastHistory = history;
+    fillPeriods(history);
+    $("all-time").textContent = sinceText(history.all_time, new Date().getFullYear());
+  } catch (err) {
+    // The rest of the page does not depend on it; the live call reports problems.
+    $("all-time").textContent = "";
+  }
+}
+
+function showAllTime(history) {
+  const rows = cycleRows(history.cycles);
+  const totals = history.all_time;
+  lastDays = rows;
+  $("chart-title").textContent = "Monthly breakdown";
+  $("table-summary").textContent = "Month by month";
+  $("table-period").textContent = "Month";
+  $("table-footnote").hidden = true;
+  showPeriodTotal(totals);
+  lastImplausibleDays = totals.implausible_days;
+  buildTable(rows, totals);
+  if (lastImplausibleDays > 0) {
+    if (chart) { chart.destroy(); chart = null; }
+    $("chart-note").textContent =
+      "No chart while the readings look wrong. Fix the registers in Settings first.";
+    return;
+  }
+  buildChart(rows, $("chart-mode").value);
+  $("chart-note").textContent = "";
 }
 
 async function refreshDaily() {
   const cycle = $("cycle-select").value;
   try {
+    if (cycle === "all") {
+      if (!lastHistory) throw new Error("the history has not loaded");
+      showAllTime(lastHistory);
+      return;
+    }
     const data = await getJson("/api/daily?cycle=" + encodeURIComponent(cycle));
     currency = data.currency_symbol || currency;
-    lastDays = data.days;
+    const rows = dayRows(data.days);
+    lastDays = rows;
     $("chart-title").textContent = "Daily breakdown, " + data.cycle.start + " to " + data.cycle.end;
-    showPeriodTotal(data.days, data.totals);
+    $("table-summary").textContent = "Day by day";
+    $("table-period").textContent = "Day";
+    $("table-footnote").hidden = false;
+    showPeriodTotal(data.totals);
 
     lastImplausibleDays = data.totals.implausible_days;
     if (lastImplausibleDays > 0) {
@@ -363,12 +495,12 @@ async function refreshDaily() {
       $("chart-note").textContent =
         "No chart while the readings look wrong - a day of impossible numbers would " +
         "flatten every real day into the axis. Fix the registers in Settings first.";
-      buildTable(data.days);
+      buildTable(rows, data.totals);
       return;
     }
 
-    buildChart(data.days, $("chart-mode").value);
-    buildTable(data.days);
+    buildChart(rows, $("chart-mode").value);
+    buildTable(rows, data.totals);
 
     const estimated = data.days.filter((d) => d.estimated).length;
     const empty = data.totals.days_without_data;
@@ -403,10 +535,14 @@ async function start() {
   }
 
   await refreshLive();
+  await refreshHistory();
   await refreshDaily();
   setInterval(refreshLive, pollSeconds * 1000);
-  // The daily chart changes far more slowly than the live figure.
-  setInterval(refreshDaily, Math.max(pollSeconds * 12, 60) * 1000);
+  // The daily chart and the history change far more slowly than the live figure.
+  setInterval(async () => {
+    await refreshHistory();
+    await refreshDaily();
+  }, Math.max(pollSeconds * 12, 60) * 1000);
 }
 
 start();
