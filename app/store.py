@@ -24,6 +24,23 @@ CREATE TABLE IF NOT EXISTS samples (
 
 _thread = local()
 
+# Columns for config.EXTRA_COUNTERS, named after them.
+EXTRA_COLUMNS = ["solar_kwh", "house_kwh", "battery_in_kwh", "battery_out_kwh"]
+
+# One row per day of weather at the configured location. `forecast` is 1 for a
+# day that has not happened yet, so a forecast is never mistaken for what the
+# day turned out to be.
+WEATHER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS weather (
+    day          TEXT PRIMARY KEY,
+    radiation_mj REAL,
+    temp_c       REAL,
+    code         INTEGER,
+    forecast     INTEGER NOT NULL,
+    fetched_at   INTEGER NOT NULL
+);
+"""
+
 
 NOTES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS notes (
@@ -54,6 +71,18 @@ def _migrate(conn):
     if "power_kw" not in columns:
         conn.execute("ALTER TABLE samples ADD COLUMN power_kw REAL")
         conn.commit()
+    # The optional extra counters arrived later still, and are NULL before that.
+    for name in EXTRA_COLUMNS:
+        if name not in columns:
+            try:
+                conn.execute("ALTER TABLE samples ADD COLUMN %s REAL" % name)
+            except sqlite3.OperationalError as exc:
+                # The web server and the sampler each open a connection at start-up;
+                # whichever gets here second finds the column already added.
+                if "duplicate column" not in str(exc):
+                    raise
+    conn.commit()
+    conn.executescript(WEATHER_SCHEMA)
 
 
 def _connect():
@@ -77,28 +106,34 @@ def init():
     _connect()
 
 
-def add_sample(moment, import_total, export_total, power_kw=None):
+def add_sample(moment, import_total, export_total, power_kw=None, extras=None):
     """Record one reading. A second reading in the same second replaces the first.
 
     `power_kw` is the instantaneous grid power, where a power register is set.
     Power-integration mode needs it to integrate the next interval across a
     restart; in both modes it is what the dashboard shows as flowing right now.
+    `extras` is {name: kWh} for the optional counters in EXTRA_COLUMNS.
     """
+    extras = extras or {}
+    values = [None if extras.get(name) is None else float(extras[name])
+              for name in EXTRA_COLUMNS]
     conn = _connect()
     conn.execute(
-        "INSERT INTO samples (ts, import_total, export_total, power_kw) "
-        "VALUES (?, ?, ?, ?) "
+        "INSERT INTO samples (ts, import_total, export_total, power_kw, %s) "
+        "VALUES (?, ?, ?, ?, %s) "
         "ON CONFLICT(ts) DO UPDATE SET import_total=excluded.import_total, "
-        "export_total=excluded.export_total, power_kw=excluded.power_kw",
-        (int(moment.timestamp()), float(import_total), float(export_total),
-         None if power_kw is None else float(power_kw)))
+        "export_total=excluded.export_total, power_kw=excluded.power_kw, %s"
+        % (", ".join(EXTRA_COLUMNS), ", ".join("?" * len(EXTRA_COLUMNS)),
+           ", ".join("%s=excluded.%s" % (name, name) for name in EXTRA_COLUMNS)),
+        [int(moment.timestamp()), float(import_total), float(export_total),
+         None if power_kw is None else float(power_kw)] + values)
     conn.commit()
 
 
 def latest():
     row = _connect().execute(
-        "SELECT ts, import_total, export_total, power_kw FROM samples "
-        "ORDER BY ts DESC LIMIT 1").fetchone()
+        "SELECT ts, import_total, export_total, power_kw, %s FROM samples "
+        "ORDER BY ts DESC LIMIT 1" % ", ".join(EXTRA_COLUMNS)).fetchone()
     if row is None:
         return None
     return {
@@ -106,7 +141,39 @@ def latest():
         "import_total": row["import_total"],
         "export_total": row["export_total"],
         "power_kw": row["power_kw"],
+        "extras": {name: row[name] for name in EXTRA_COLUMNS},
     }
+
+
+def save_weather(days, fetched_at):
+    """Store daily weather rows: [{day, radiation_mj, temp_c, code, forecast}]."""
+    conn = _connect()
+    conn.executemany(
+        "INSERT INTO weather (day, radiation_mj, temp_c, code, forecast, fetched_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(day) DO UPDATE SET radiation_mj=excluded.radiation_mj, "
+        "temp_c=excluded.temp_c, code=excluded.code, forecast=excluded.forecast, "
+        "fetched_at=excluded.fetched_at",
+        [(d["day"], d["radiation_mj"], d["temp_c"], d["code"], int(bool(d["forecast"])),
+          int(fetched_at.timestamp())) for d in days])
+    conn.commit()
+
+
+def weather():
+    """Every stored day of weather, as {iso day: row}."""
+    rows = _connect().execute(
+        "SELECT day, radiation_mj, temp_c, code, forecast, fetched_at FROM weather").fetchall()
+    return {row["day"]: {"radiation_mj": row["radiation_mj"], "temp_c": row["temp_c"],
+                         "code": row["code"], "forecast": bool(row["forecast"]),
+                         "fetched_at": datetime.fromtimestamp(row["fetched_at"])}
+            for row in rows}
+
+
+def forget_weather():
+    """Drop all stored weather - it belongs to a location that has just changed."""
+    conn = _connect()
+    conn.execute("DELETE FROM weather")
+    conn.commit()
 
 
 def samples_between(start_day, end_day):

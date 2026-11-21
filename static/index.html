@@ -20,33 +20,52 @@
 
   <div class="banner" id="banner"></div>
 
-  <section class="card">
-    <div class="bill-amount credit" id="bill-display">--</div>
-    <div class="subtext" id="bill-subtext">Loading this cycle...</div>
-    <div class="projection" id="projection"></div>
-    <div class="subtext" id="projection-detail"></div>
-    <div class="projection" id="all-time"></div>
+  <section class="card bill">
+    <div class="bill-hero">
+      <div class="bill-figures">
+        <div class="bill-amount credit" id="bill-display">--</div>
+        <div class="subtext" id="bill-subtext">Loading this cycle...</div>
+        <div class="projection" id="projection"></div>
+        <div class="subtext" id="projection-detail"></div>
+        <div class="projection" id="all-time"></div>
+      </div>
+      <!-- The month so far as a running total, and where it is heading. -->
+      <div class="month-path" id="month-path" role="img"></div>
+    </div>
 
-    <div class="grid">
-      <div class="stat-box">
-        <div class="stat-label">Grid imported this cycle</div>
-        <div class="stat-value" id="import-kwh">-- kWh</div>
-        <div class="stat-note cost" id="import-cost">--</div>
+    <div class="bill-lower">
+      <!-- What this cycle cost against what it earned, on one scale. Whichever
+           bar is longer lights up past the other: that part is the net. -->
+      <div class="ledger" id="ledger">
+        <div class="ledger-row">
+          <span class="ledger-name">Costs</span>
+          <div class="ledger-track">
+            <span class="seg seg-import" id="seg-import"></span><span class="seg seg-daily" id="seg-daily"></span>
+            <span class="surplus payable" id="surplus-costs"></span>
+          </div>
+          <span class="ledger-sum payable" id="costs-total">--</span>
+        </div>
+        <div class="ledger-notes">
+          <span><i class="key key-import"></i>Import <b id="import-cost">--</b> <span id="import-kwh"></span></span>
+          <span><i class="key key-daily"></i>Daily charges <b id="fixed-total">--</b> <span id="cycle-days"></span></span>
+        </div>
+        <div class="ledger-row">
+          <span class="ledger-name">Credit</span>
+          <div class="ledger-track">
+            <span class="seg seg-export" id="seg-export"></span>
+            <span class="surplus credit" id="surplus-credit"></span>
+          </div>
+          <span class="ledger-sum credit" id="export-credit">--</span>
+        </div>
+        <div class="ledger-notes">
+          <span><i class="key key-export"></i>Export <span id="export-kwh"></span></span>
+        </div>
       </div>
-      <div class="stat-box">
-        <div class="stat-label">Grid exported this cycle</div>
-        <div class="stat-value" id="export-kwh">-- kWh</div>
-        <div class="stat-note credit" id="export-credit">--</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-label">Daily charges</div>
-        <div class="stat-value" id="fixed-total">--</div>
-        <div class="stat-note" id="cycle-days">--</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-label">Today so far</div>
-        <div class="stat-value" id="today-net">--</div>
-        <div class="stat-note" id="today-detail">--</div>
+
+      <div class="today-tile">
+        <div class="today-label">Today</div>
+        <div class="today-net" id="today-net">--</div>
+        <div class="today-flow" id="today-detail">--</div>
       </div>
     </div>
 
@@ -55,6 +74,37 @@
       last reading <span id="last-time">--</span> &bull;
       <span id="sample-count">0</span> samples stored
     </div>
+  </section>
+
+  <section class="card outlook">
+    <div class="outlook-head">
+      <h2>Next 7 days</h2>
+      <div class="week-total" id="outlook-total"></div>
+    </div>
+    <div class="forecast" id="forecast" role="list"></div>
+    <p class="hint" id="outlook-note"></p>
+    <!-- Shared by every day's sky. -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <radialGradient id="sun-core" cx="40%" cy="35%" r="70%">
+          <stop offset="0" stop-color="#fffbeb"/>
+          <stop offset="0.45" stop-color="#fde047"/>
+          <stop offset="1" stop-color="#f59e0b"/>
+        </radialGradient>
+        <radialGradient id="sun-halo">
+          <stop offset="0" stop-color="#fbbf24" stop-opacity="0.55"/>
+          <stop offset="1" stop-color="#fbbf24" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="cloud-light" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#f1f5f9"/>
+          <stop offset="1" stop-color="#94a3b8"/>
+        </linearGradient>
+        <linearGradient id="cloud-dark" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#94a3b8"/>
+          <stop offset="1" stop-color="#475569"/>
+        </linearGradient>
+      </defs>
+    </svg>
   </section>
 
   <section class="card">

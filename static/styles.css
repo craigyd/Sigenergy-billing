@@ -93,19 +93,106 @@ a { color: var(--accent); }
 .subtext { font-size: 14px; color: var(--muted); }
 .projection { font-size: 14px; color: var(--muted); margin-top: 10px; }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 14px;
-  margin-top: 20px;
-}
+/* --- The bill: the figure, the month's path, and costs against credit --- */
 
-.stat-box { background: var(--panel-deep); padding: 14px; border-radius: 8px; }
-.stat-label { font-size: 12px; color: var(--faint); }
-.stat-value { font-size: 18px; font-weight: 600; margin-top: 4px; }
-.stat-note { font-size: 12px; margin-top: 4px; }
-.stat-note.cost { color: var(--payable); }
-.stat-note.credit { color: var(--credit); }
+.bill-hero {
+  display: grid; grid-template-columns: minmax(240px, 0.9fr) 1.4fr;
+  gap: 28px; align-items: center;
+}
+.bill .bill-amount {
+  font-size: 56px; letter-spacing: -1px; line-height: 1; margin: 4px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.bill .bill-amount.credit { text-shadow: 0 0 28px rgba(16, 185, 129, 0.35); }
+.bill .bill-amount.payable { text-shadow: 0 0 28px rgba(244, 63, 94, 0.35); }
+
+.month-path { position: relative; height: 180px; }
+/* The drawing and everything laid over it share one box, so % positions agree. */
+.month-path .mp-plot { position: absolute; top: 0; right: 104px; bottom: 22px; left: 34px; }
+.month-path svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.month-path .mp-zero { stroke: rgba(203, 213, 225, 0.35); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.month-path .mp-line {
+  fill: none; stroke: url(#mp-stroke); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.45));
+}
+.month-path .mp-ahead {
+  stroke: rgba(203, 213, 225, 0.6); stroke-width: 2; stroke-dasharray: 6 6; vector-effect: non-scaling-stroke;
+}
+/* The overlay sits in the same box as the drawing, inset the same way. */
+.month-path .mp-dot, .month-path .mp-end, .month-path .mp-label { position: absolute; }
+.month-path .mp-dot, .month-path .mp-end { transform: translate(-50%, -50%); }
+.month-path .mp-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--panel); }
+.month-path .mp-dot.credit { background: #34d399; box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.25), 0 0 16px rgba(52, 211, 153, 0.9); }
+.month-path .mp-dot.payable { background: #fb7185; box-shadow: 0 0 0 4px rgba(244, 63, 94, 0.25), 0 0 16px rgba(251, 113, 133, 0.9); }
+.month-path .mp-end { width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(203, 213, 225, 0.8); background: var(--panel); }
+.month-path .mp-label { font-size: 12px; color: var(--faint); white-space: nowrap; }
+.month-path .mp-zero-label { left: -34px; transform: translateY(-50%); }
+/* Beside the end of the dashed line, where nothing else is drawn. */
+.month-path .mp-end-label { left: calc(100% + 12px); transform: translateY(-50%); font-weight: 600; font-size: 13px; }
+.month-path .mp-end-label.credit { color: #34d399; }
+.month-path .mp-end-label.payable { color: #fb7185; }
+.month-path .mp-start { left: 34px; bottom: 0; }
+.month-path .mp-finish { right: 104px; bottom: 0; transform: translateX(50%); }
+
+.bill-lower {
+  display: grid; grid-template-columns: 1fr 200px; gap: 16px; margin-top: 22px; align-items: stretch;
+}
+.ledger, .today-tile { background: var(--panel-deep); border-radius: 12px; padding: 16px 18px; }
+.ledger-row { display: grid; grid-template-columns: 56px 1fr 84px; align-items: center; gap: 12px; }
+.ledger-name { font-size: 13px; color: var(--muted); }
+.ledger-sum { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ledger-sum.credit { color: var(--credit); }
+.ledger-sum.payable { color: var(--payable); }
+.ledger-track {
+  position: relative; height: 14px; border-radius: 999px; background: rgba(148, 163, 184, 0.08);
+  display: flex; overflow: hidden;
+}
+.seg { height: 100%; transition: width 600ms cubic-bezier(.2, .8, .2, 1); }
+.seg-import { background: #e11d48; }
+.seg-daily {
+  background: repeating-linear-gradient(135deg, rgba(244, 63, 94, 0.55) 0 5px, rgba(244, 63, 94, 0.32) 5px 10px);
+}
+.seg-export { background: #059669; }
+/* The lead: the part of the longer bar past the end of the shorter one. */
+.surplus { position: absolute; top: 0; bottom: 0; border-radius: 0 999px 999px 0; }
+.surplus.credit {
+  background: linear-gradient(90deg, #10b981, #6ee7b7);
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.8), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.surplus.payable {
+  background: linear-gradient(90deg, #f43f5e, #fda4af);
+  box-shadow: 0 0 14px rgba(251, 113, 133, 0.8), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.ledger-notes {
+  display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 14px 68px;
+  font-size: 12px; color: var(--faint);
+}
+.ledger-notes:last-child { margin-bottom: 0; }
+.ledger-notes b { color: var(--text); font-weight: 600; }
+.key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.key-import { background: #e11d48; }
+.key-daily { background: repeating-linear-gradient(135deg, rgba(244, 63, 94, 0.7) 0 2px, rgba(244, 63, 94, 0.35) 2px 4px); }
+.key-export { background: #059669; }
+
+.today-tile { display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.today-label { font-size: 13px; color: var(--muted); }
+.today-net { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.today-net.credit { color: var(--credit); }
+.today-net.payable { color: var(--payable); }
+.today-flow { font-size: 12px; color: var(--faint); }
+
+@media (max-width: 700px) {
+  .bill-hero { grid-template-columns: 1fr; gap: 12px; }
+  .bill .bill-amount { font-size: 46px; }
+  .month-path { height: 150px; }
+  .month-path .mp-plot { right: 92px; }
+  .month-path .mp-finish { right: 92px; }
+  .month-path .mp-end-label { font-size: 12px; }
+  .bill-lower { grid-template-columns: 1fr; }
+  .ledger-row { grid-template-columns: 50px 1fr 72px; gap: 10px; }
+  .ledger-notes { margin-left: 60px; }
+}
+@media (prefers-reduced-motion: reduce) { .seg { transition: none; } }
 
 .chart-head {
   display: flex;
@@ -191,3 +278,117 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   padding: 14px 0; border-top: 1px solid var(--line);
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
 }
+
+/* --- Next 7 days: each day a patch of its own sky --- */
+
+.outlook-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+}
+.outlook-head h2 { margin: 0; }
+.week-total { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.week-total.credit { color: var(--credit); }
+.week-total.payable { color: var(--payable); }
+
+.forecast { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+
+.day {
+  --sun: 0;
+  position: relative;
+  border-radius: 14px;
+  padding: 10px 6px 12px;
+  text-align: center;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  /* A sunny day glows gold from where the sun sits; a dull one stays grey-blue. */
+  background:
+    radial-gradient(circle at 50% 22%, rgba(251, 191, 36, calc(var(--sun) * 0.32)), transparent 62%),
+    linear-gradient(180deg, rgba(148, 163, 184, calc((1 - var(--sun)) * 0.16)), rgba(15, 23, 42, 0.35));
+}
+.day-sky svg { width: 100%; max-width: 72px; height: auto; display: block; margin: 0 auto; overflow: visible; }
+.day-sky .sun-ray { stroke: #fbbf24; stroke-width: 2.6; stroke-linecap: round; }
+.day-sky .drops line { stroke: #7dd3fc; stroke-width: 2.2; stroke-linecap: round; }
+.day-sky .flakes circle { fill: #f8fafc; }
+.day-sky .bolt { fill: #fde047; }
+.day-sky .fog line { stroke: #cbd5e1; stroke-width: 2.4; stroke-linecap: round; opacity: 0.8; }
+
+.day-when { margin-top: 4px; display: flex; flex-direction: column; }
+.day-name { font-weight: 600; font-size: 14px; }
+.day-weather { font-size: 12px; color: var(--muted); }
+
+/* The likely range for the day's money: cost toward the top, credit toward the
+   bottom, as on the chart below, with the estimate as the dot. */
+.gauge {
+  position: relative; width: 10px; height: 72px; margin: 12px auto 10px;
+  border-radius: 999px; background: rgba(148, 163, 184, 0.1);
+}
+.gauge-zero {
+  position: absolute; left: -10px; right: -10px; top: var(--zero); height: 2px;
+  margin-top: -1px; border-radius: 1px; background: rgba(203, 213, 225, 0.55);
+}
+.gauge-range {
+  position: absolute; left: 0; right: 0; top: var(--hi); height: calc(var(--lo) - var(--hi));
+  min-height: 3px; border-radius: 999px;
+  /* Red above zero, green below it, wherever the day's range falls. */
+  background: linear-gradient(180deg, rgba(244, 63, 94, 0.55) 0, rgba(244, 63, 94, 0.55) var(--zero-in),
+                                      rgba(16, 185, 129, 0.55) var(--zero-in), rgba(16, 185, 129, 0.55) 100%);
+}
+.gauge-dot {
+  position: absolute; left: 50%; top: var(--dot); width: 14px; height: 14px; border-radius: 50%;
+  transform: translate(-50%, -50%); border: 2px solid var(--panel);
+}
+.gauge-dot.credit { background: var(--credit); box-shadow: 0 0 10px rgba(16, 185, 129, 0.7); }
+.gauge-dot.payable { background: var(--payable); box-shadow: 0 0 10px rgba(244, 63, 94, 0.7); }
+.day.rough .gauge-range { background: transparent; border: 1px dashed var(--muted); }
+
+.day-amount { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day-amount.credit { color: var(--credit); }
+.day-amount.payable { color: var(--payable); }
+
+.outlook .hint { margin: 14px 0 0; }
+
+/* First load only: the week's gauges grow in, one day after another. */
+@media (prefers-reduced-motion: no-preference) {
+  .forecast.reveal .gauge-range {
+    animation: gauge-in 700ms cubic-bezier(.2, .8, .2, 1) both;
+    animation-delay: calc(var(--i) * 70ms + 150ms);
+  }
+  .forecast.reveal .gauge-dot {
+    animation: dot-in 500ms ease-out both;
+    animation-delay: calc(var(--i) * 70ms + 450ms);
+  }
+  .forecast.reveal .sun-halo { animation: halo-in 900ms ease-out both; animation-delay: calc(var(--i) * 70ms); }
+}
+@keyframes gauge-in { from { opacity: 0; transform: scaleY(0.2); } }
+@keyframes dot-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.3); } }
+@keyframes halo-in { from { opacity: 0; } }
+
+/* On a phone the week reads down the page: one row per day. */
+@media (max-width: 640px) {
+  .week-total { font-size: 24px; }
+  .forecast { grid-template-columns: 1fr; gap: 6px; }
+  .day {
+    display: grid; grid-template-columns: 52px 1fr 96px; grid-template-areas: "sky when amount" "sky gauge gauge";
+    align-items: center; column-gap: 10px; row-gap: 4px; text-align: left; padding: 8px 12px;
+    background:
+      radial-gradient(circle at 26px 50%, rgba(251, 191, 36, calc(var(--sun) * 0.32)), transparent 70px),
+      linear-gradient(90deg, rgba(148, 163, 184, calc((1 - var(--sun)) * 0.16)), rgba(15, 23, 42, 0.35));
+  }
+  .day-sky { grid-area: sky; }
+  .day-sky svg { max-width: 52px; }
+  .day-when { grid-area: when; margin: 0; }
+  .day-amount { grid-area: amount; text-align: right; font-size: 14px; }
+  /* Turned on its side: cost to the left, credit to the right. */
+  .gauge { grid-area: gauge; width: auto; height: 8px; margin: 4px 0 6px; }
+  .gauge-zero { left: var(--zero); right: auto; top: -6px; bottom: -6px; width: 2px; height: auto; margin: 0 0 0 -1px; }
+  .gauge-range {
+    top: 0; bottom: 0; left: var(--hi); width: calc(var(--lo) - var(--hi)); height: auto; min-width: 3px;
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.55) 0, rgba(244, 63, 94, 0.55) var(--zero-in),
+                                       rgba(16, 185, 129, 0.55) var(--zero-in), rgba(16, 185, 129, 0.55) 100%);
+  }
+  .gauge-dot { top: 50%; left: var(--dot); }
+  @media (prefers-reduced-motion: no-preference) {
+    .forecast.reveal .gauge-range { animation-name: gauge-in-wide; }
+  }
+}
+@keyframes gauge-in-wide { from { opacity: 0; transform: scaleX(0.2); } }

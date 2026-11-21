@@ -171,6 +171,14 @@ class HistoryEndpointTests(StoreCase):
                                data["all_time"]["export_kwh"], places=2)
         self.assertEqual(sum(c["days"] for c in data["cycles"]), data["all_time"]["days"])
 
+    def test_the_live_days_add_up_to_the_bill_so_far(self):
+        # The line across the month is built from these; its end must meet the figure.
+        live = self.client.get("/api/live").get_json()
+        self.assertEqual([d["day"][:7] for d in live["days"]],
+                         [date.today().isoformat()[:7]] * len(live["days"]))
+        self.assertAlmostEqual(sum(d["net"] for d in live["days"]), live["totals"]["net"],
+                               delta=0.01 * len(live["days"]))
+
     def test_a_cycle_matches_what_the_daily_chart_says_for_it(self):
         cycles = self.get()["cycles"]
         daily = self.client.get("/api/daily?cycle=" + cycles[1]["start"]).get_json()["totals"]

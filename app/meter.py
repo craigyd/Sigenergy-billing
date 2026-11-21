@@ -85,6 +85,33 @@ def read_power(cfg):
     return round(value, 4)
 
 
+def read_extras(cfg, names):
+    """The optional counters in `names` that are set, as {name: kWh or None}.
+
+    One connection for all of them. A counter that will not read comes back as
+    None rather than failing the rest - they are recorded, never billed.
+    """
+    inverter = cfg["inverter"]
+    wanted = [name for name in names if name in inverter["registers"]]
+    if not wanted:
+        return {}
+    client = ModbusTcpClient(inverter["host"], port=inverter["port"], timeout=3, retries=1)
+    found = {}
+    try:
+        if not client.connect():
+            raise MeterError("Cannot reach the inverter at %s:%d."
+                             % (inverter["host"], inverter["port"]))
+        for name in wanted:
+            try:
+                found[name] = round(_read_one(client, inverter["registers"][name],
+                                              inverter["device_id"], name), 3)
+            except MeterError:
+                found[name] = None
+    finally:
+        client.close()
+    return found
+
+
 def read_block(cfg, address, count, words):
     """Read a run of registers and decode it into {address: raw value}.
 

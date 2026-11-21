@@ -30,7 +30,11 @@
         "signed": true,
         "function": "holding",
         "import_is_positive": true
-      }
+      },
+      "solar_kwh": { "address": 30236, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
+      "house_kwh": { "address": 30228, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
+      "battery_in_kwh": { "address": 30200, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
+      "battery_out_kwh": { "address": 30204, "words": 4, "scale": 0.01, "signed": false, "function": "holding" }
     },
     "learn_counters": {
       "enabled": false,
@@ -52,6 +56,7 @@
       { "days": ["mon", "tue", "wed", "thu", "fri"], "from": "17:00", "to": "21:00" }
     ]
   },
+  "location": null,
   "billing": {
     "cycle_start_day": 1
   },

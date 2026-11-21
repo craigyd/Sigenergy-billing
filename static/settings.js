@@ -10,7 +10,14 @@ const REGISTERS = [
     label: "Grid export total (kWh sent to the grid)" },
   { key: "grid_power_kw", mode: "power", unit: "kW", signedOnly: true,
     label: "Grid power (what is flowing right now)" },
+  // Optional, shown in either mode: recorded for the outlook, never billed.
+  // Leave the address empty to not record one.
+  { key: "solar_kwh", mode: "extra", unit: "kWh", label: "Solar generated" },
+  { key: "house_kwh", mode: "extra", unit: "kWh", label: "House used" },
+  { key: "battery_in_kwh", mode: "extra", unit: "kWh", label: "Battery charged" },
+  { key: "battery_out_kwh", mode: "extra", unit: "kWh", label: "Battery discharged" },
 ];
+const EXTRA_KEYS = REGISTERS.filter((r) => r.mode === "extra").map((r) => r.key);
 
 const MODE_HINTS = {
   counters: "Your inverter's own running totals since it was installed. Each day is "
@@ -119,7 +126,7 @@ function registerFormHtml(spec) {
 function showFormsForMode() {
   const mode = $("reading-mode").value;
   document.querySelectorAll(".register-form").forEach((card) => {
-    card.style.display = card.dataset.mode === mode ? "" : "none";
+    card.style.display = card.dataset.mode === mode || card.dataset.mode === "extra" ? "" : "none";
   });
   $("mode-hint").textContent = MODE_HINTS[mode] || "";
 }
@@ -139,8 +146,16 @@ function readRegisterForm(key) {
 }
 
 function fillRegisterForm(key, spec) {
-  // A config saved in the other reading mode may not carry this register yet.
-  if (!spec) return;
+  // A config saved in the other reading mode may not carry this register yet,
+  // and an optional counter may not be set at all.
+  if (!spec) {
+    if (EXTRA_KEYS.includes(key)) {
+      $(key + "-address").value = "";
+      $(key + "-words").value = "4";
+      $(key + "-scale").value = 0.01;
+    }
+    return;
+  }
   $(key + "-address").value = spec.address;
   $(key + "-words").value = String(spec.words);
   $(key + "-scale").value = spec.scale;
@@ -399,6 +414,8 @@ function fillForm(cfg) {
   $("retailer-name").value = cfg.retailer.name;
   $("currency-symbol").value = cfg.retailer.currency_symbol;
   $("cycle-start-day").value = cfg.billing.cycle_start_day;
+  $("latitude").value = cfg.location ? cfg.location.latitude : "";
+  $("longitude").value = cfg.location ? cfg.location.longitude : "";
 
   $("host").value = cfg.inverter.host;
   $("port").value = cfg.inverter.port;
@@ -431,6 +448,24 @@ function fillForm(cfg) {
   $("scan-end").value = cfg.inverter.registers.grid_import_kwh.address + 200;
 }
 
+function readExtras() {
+  // Only the optional counters with an address; an empty one is not recorded.
+  const found = {};
+  EXTRA_KEYS.forEach((key) => {
+    if ($(key + "-address").value.trim() !== "") found[key] = readRegisterForm(key);
+  });
+  return found;
+}
+
+function readLocation() {
+  const latitude = $("latitude").value.trim();
+  const longitude = $("longitude").value.trim();
+  if (latitude === "" && longitude === "") return null;
+  // Sent as typed; the server says which half is missing if one is.
+  return { latitude: latitude === "" ? null : Number(latitude),
+           longitude: longitude === "" ? null : Number(longitude) };
+}
+
 function collectForm() {
   return {
     retailer: {
@@ -442,12 +477,13 @@ function collectForm() {
       learn_counters: readLearnForm(),
       // Every register is sent whichever mode is selected, so switching modes
       // does not throw away addresses that were already worked out.
-      registers: {
+      registers: Object.assign({
         grid_import_kwh: readRegisterForm("grid_import_kwh"),
         grid_export_kwh: readRegisterForm("grid_export_kwh"),
         grid_power_kw: readRegisterForm("grid_power_kw"),
-      },
+      }, readExtras()),
     }),
+    location: readLocation(),
     tariff: {
       gst_included: $("gst-included").value === "true",
       daily_fixed: Number($("daily-fixed").value),

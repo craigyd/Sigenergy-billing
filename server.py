@@ -17,6 +17,7 @@ from werkzeug.serving import make_server
 from app import config, store
 from app.api import api
 from app.sampler import sampler
+from app.weather import updater as weather
 from app.singleinstance import AlreadyRunning, SingleInstance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -79,6 +80,7 @@ class Dashboard:
             try:
                 config.load()
                 sampler.start()
+                weather.start()
             except config.ConfigError as exc:
                 self.log("config.json has a problem, starting in Settings-only mode: %s" % exc)
         else:
@@ -111,6 +113,7 @@ class Dashboard:
             self._server.server_close()
             self._server = None
         sampler.stop()
+        weather.stop()
         if self._lock is not None:
             self._lock.release()
             self._lock = None

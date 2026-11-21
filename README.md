@@ -7,7 +7,9 @@ costing you: the total so far, an estimate for the month, and a bar per day.
 Built for a **Sigenergy SigenStor** in New Zealand. Other inverters that speak Modbus
 TCP should work once you find their registers, and there's a tool for that in Settings.
 
-Everything runs on your own machine. Nothing is sent anywhere.
+Everything runs on your own machine. The only thing ever sent anywhere is your
+location, rounded to about a kilometre, to [Open-Meteo](https://open-meteo.com) for
+the weather outlook - and only if you fill it in.
 
 <p>
   <img src="docs/screenshot-desktop.png" alt="The dashboard on a computer: the total owing so far, the estimated monthly bill, and a bar per day of cost and credit" width="620">
@@ -36,6 +38,9 @@ multiply by **0.01** for kWh:
 
 Grid power right now is **30005**: signed 32-bit, watts (multiply by 0.001 for kW),
 positive when drawing from the grid.
+
+The bill comes from the two grid counters. The other four are recorded too, if set,
+for the outlook to learn from - nothing is billed from them.
 
 **The gateway refuses any read narrower than a whole value.** Read one register at a
 time and every address comes back as "illegal data address", which makes the whole
@@ -157,6 +162,9 @@ Fill in:
 - **Which registers hold your grid totals** — see below.
 - **Your tariff** — the daily fixed charge, your peak and off-peak rates for both
   import and export, and the hours that count as peak.
+- **Your location** — optional, for the *Next 7 days* outlook. Latitude and longitude
+  to two decimal places: right-click your house in Google Maps and the first line of
+  the menu is both.
 - **How often to read the meter** — 60 seconds is plenty.
 
 Press Save. The dashboard starts recording immediately, and the daily chart fills in
@@ -269,6 +277,22 @@ your corrected settings first, then copies the whole database to
 then deletes anything. If the copy does not hold every reading, nothing is deleted.
 Nothing removes those backups for you — delete them by hand when you no longer want
 them.
+
+## Next 7 days
+
+What each of the coming week's days is likely to cost or earn, from its weather
+forecast. For each day it finds the seven recorded days with the most similar sunshine
+and temperature and takes what the house did on those - so it needs nothing about your
+panels or battery, and it gets better simply by seeing more kinds of day.
+
+It needs a location in Settings and 14 recorded days before it says anything. Under
+it, *Usually within* is measured, not claimed: each recorded day is predicted from all
+the others and compared with what really happened. A **~** marks a day whose weather
+is unlike any recorded yet - the first winter, after a spring of readings - and is a
+rough guess.
+
+Weather is from [Open-Meteo](https://open-meteo.com), free for non-commercial use, and
+fetched every three hours.
 
 ## The daily chart
 

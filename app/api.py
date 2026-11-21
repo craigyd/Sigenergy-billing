@@ -6,8 +6,9 @@ from datetime import date, datetime, timedelta
 
 from flask import Blueprint, jsonify, request
 
-from . import billing, config, explorer, identify, meter, store
+from . import billing, config, explorer, identify, meter, outlook, store
 from .sampler import sampler
+from .weather import updater as weather
 
 api = Blueprint("api", __name__)
 
@@ -37,6 +38,8 @@ def post_config():
         return _fail("Could not read the settings you sent: %s" % exc)
     sampler.start()
     sampler.poke()
+    weather.start()
+    weather.poke()
     return jsonify({"ok": True, "config": config.to_wire(saved)})
 
 
@@ -207,18 +210,24 @@ def _rounded(summary):
 _finished_cycles = {}
 
 
-def _cycle_summary(cfg, start, end, today=None):
+def _cycle(cfg, start, end, today=None):
+    """(day rows, summary) for one billing cycle - kept once the cycle is over."""
     today = today or date.today()
     if end >= today:
-        return _summarise(_build_days(cfg, start, end))
+        rows = _build_days(cfg, start, end)
+        return rows, _summarise(rows)
     pricing = repr((cfg["tariff"], cfg["sampling"]))
     signature = store.samples_signature(start, end)
     cached = _finished_cycles.get(start)
     if cached and cached[0] == (pricing, end, signature):
         return cached[1]
-    summary = _summarise(_build_days(cfg, start, end))
-    _finished_cycles[start] = ((pricing, end, signature), summary)
-    return summary
+    rows = _build_days(cfg, start, end)
+    _finished_cycles[start] = ((pricing, end, signature), (rows, _summarise(rows)))
+    return rows, _summarise(rows)
+
+
+def _cycle_summary(cfg, start, end, today=None):
+    return _cycle(cfg, start, end, today)[1]
 
 
 def _history_cycles(cycle_start_day, first_day, today=None):
@@ -251,6 +260,21 @@ def history():
                    for (start, end), summary in zip(cycles, summaries)],
         "all_time": _rounded(_combine(summaries)),
     })
+
+
+@api.get("/outlook")
+def outlook_week():
+    """The next seven days' likely cost or credit, from the weather forecast."""
+    try:
+        cfg = config.load()
+    except config.ConfigError as exc:
+        return _fail(str(exc), 409)
+    cycles = _history_cycles(cfg["billing"]["cycle_start_day"], store.first_sample_day())
+    rows = [row for start, end in cycles for row in _cycle(cfg, start, end)[0]]
+    result = outlook.build(cfg, rows, store.weather(), date.today())
+    result.update(ok=True, currency_symbol=cfg["retailer"]["currency_symbol"],
+                  weather=weather.status())
+    return jsonify(result)
 
 
 @api.get("/daily")
@@ -338,11 +362,15 @@ def live():
             "import_total_kwh": latest["import_total"] if latest else None,
             "export_total_kwh": latest["export_total"] if latest else None,
             "power_kw": latest["power_kw"] if latest else None,
+            "extras": latest["extras"] if latest else {},
             "reading_mode": cfg["inverter"]["reading_mode"],
             "samples_stored": store.count(),
         },
         "today": {k: v for k, v in today_row.items() if k != "exact"} if today_row else None,
         "totals": _totals(rows),
+        # Each day's net so far, for the line across the month.
+        "days": [{"day": row["day"], "net": round(row["exact"]["net"], 2),
+                  "no_data": row["no_data"]} for row in rows],
         "projection": _projection(rows, start, end),
         "status": _live_status(latest, cfg["sampling"]["interval_seconds"]),
         "sampler": sampler.status(),

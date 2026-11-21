@@ -103,7 +103,7 @@ def _run_script(body, functions, call, pre=()):
     script = "\n".join(['let currency = "$";', months] + list(pre)
                        + [_function_source(body, name) for name in functions]
                        + ["console.log(JSON.stringify(%s));" % call])
-    result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+    result = subprocess.run([_node(), "-e", script], capture_output=True, encoding="utf-8")
     if result.returncode:
         raise AssertionError(result.stderr)
     return json.loads(result.stdout)
@@ -282,7 +282,7 @@ class LiveTextTests(unittest.TestCase):
             _function_source(body, "liveText"),
             "console.log(JSON.stringify(liveText(%s)));" % json.dumps(status),
         ])
-        result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+        result = subprocess.run([_node(), "-e", script], capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         shown = json.loads(result.stdout)
         return shown["kind"], shown["text"]
@@ -339,7 +339,7 @@ class ChartNoDataTests(unittest.TestCase):
             "buildChart(%s, %s);" % (json.dumps(days), json.dumps(mode)),
             "console.log(JSON.stringify(drawn.data.datasets.map((d) => d.data)));",
         ])
-        result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+        result = subprocess.run([_node(), "-e", script], capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -352,6 +352,204 @@ class ChartNoDataTests(unittest.TestCase):
         for series in self.chart_data("energy"):
             self.assertIsNone(series[0])
             self.assertIsNotNone(series[1])
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class OutlookCardTests(unittest.TestCase):
+    """What the Next 7 days card says and draws, for each state the server can be in."""
+
+    def view(self, data):
+        return _run_script(_dashboard(), ["amount", "gaugeScale", "gauge", "outlookView"],
+                           "outlookView(%s)" % json.dumps(data))
+
+    @staticmethod
+    def day(iso, net, low, high, sky="Sunny", temp=16.4, rough=False, share=0.9, code=0):
+        return {"day": iso, "weekday": "Sun", "sky": sky, "temp_c": temp, "net": net,
+                "low": low, "high": high, "rough": rough, "sun_share": share, "code": code}
+
+    def week(self, *days, net=-22.11):
+        return {"state": "ok", "net": net, "typical_miss": 1.38, "days": list(days)}
+
+    def test_a_week_of_credit_keeps_every_figure(self):
+        view = self.view(self.week(self.day("2026-11-22", -3.85, -4.66, -3.33),
+                                   self.day("2026-11-23", 0.4, -0.5, 1.0, sky="Cloudy",
+                                            temp=15.6, share=0.3, code=61)))
+        self.assertEqual((view["total"], view["kind"]), ("$22.11 credit", "credit"))
+        first, second = view["tiles"]
+        self.assertEqual((first["name"], first["sky"], first["temp"], first["amount"],
+                          first["kind"]), ("Sun 22", "Sunny", "16°", "$3.85 credit", "credit"))
+        self.assertEqual((second["sky"], second["amount"], second["kind"], second["code"]),
+                         ("Cloudy", "$0.40", "payable", 61))
+        self.assertEqual(first["range"], "Likely $3.33 credit to $4.66 credit")
+        self.assertEqual(view["note"], "Usually within $1.38 a day.")
+
+    def test_the_gauges_share_one_scale_with_cost_first_and_credit_last(self):
+        # Week runs from +1.00 (the worst cost) to -4.66 (the best credit): 5.66 in all.
+        view = self.view(self.week(self.day("2026-11-22", -3.85, -4.66, -3.33),
+                                   self.day("2026-11-23", 0.4, -0.5, 1.0)))
+        first, second = (tile["gauge"] for tile in view["tiles"])
+        self.assertAlmostEqual(first["zero"], 100 * 1.0 / 5.66, places=1)
+        self.assertEqual(second["hi"], 0.0)
+        self.assertEqual(first["lo"], 100.0)
+        self.assertGreater(first["dot"], first["zero"], "credit sits past zero")
+        self.assertLess(second["dot"], second["zero"], "cost sits before zero")
+
+    def test_a_range_that_crosses_zero_is_red_for_its_cost_part(self):
+        # Could cost up to $1.00 or earn up to $0.50: two thirds of it is cost.
+        view = self.view(self.week(self.day("2026-11-22", -3.85, -4.66, -3.33),
+                                   self.day("2026-11-23", 0.4, -0.5, 1.0)))
+        first, second = (tile["gauge"] for tile in view["tiles"])
+        self.assertAlmostEqual(second["zeroIn"], 100 * 1.0 / 1.5, delta=0.2)
+        self.assertEqual(first["zeroIn"], 0.0, "all credit: all green")
+
+    def test_zero_is_on_the_scale_when_every_day_earns(self):
+        view = self.view(self.week(self.day("2026-11-22", -3.0, -4.0, -2.0)))
+        self.assertEqual(view["tiles"][0]["gauge"]["zero"], 0.0)
+
+    def test_a_rough_day_is_marked_and_explained(self):
+        view = self.view(self.week(self.day("2026-06-01", 2.5, 1.0, 4.0, rough=True), net=2.5))
+        self.assertEqual(view["tiles"][0]["amount"], "~$2.50")
+        self.assertTrue(view["tiles"][0]["rough"])
+        self.assertIn("~ Weather unlike any day recorded yet.", view["note"])
+
+    def test_each_state_without_an_outlook_says_why(self):
+        cases = [
+            ({"state": "no_location"}, "Set your location in Settings."),
+            ({"state": "learning", "days": 5, "needed": 14}, "Needs 14 days with weather. 5 so far."),
+            ({"state": "no_weather", "weather": {"last_error": "timed out"}}, "Weather unavailable."),
+            ({"state": "no_weather", "weather": {"last_error": None}}, "Fetching weather."),
+            (None, "Outlook unavailable."),
+        ]
+        for data, note in cases:
+            view = self.view(data)
+            self.assertEqual((view["total"], view["tiles"], view["note"]), ("", [], note), data)
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class SkyIconTests(unittest.TestCase):
+    """Each day's sky, drawn from its sunshine and its weather code."""
+
+    def icon(self, share, code=0):
+        return _run_script(_dashboard(), ["precipitation", "skyIcon"],
+                           "skyIcon(%s, %s)" % (share, code))
+
+    def test_a_clear_sunny_day_is_all_sun(self):
+        svg = self.icon(0.95)
+        self.assertEqual(svg.count('class="sun-ray"'), 8)
+        self.assertNotIn('class="cloud"', svg)
+
+    def test_the_sunnier_the_day_the_longer_the_rays(self):
+        def ray_length(svg):
+            # The first ray points straight right, so its length is x2 - x1. The
+            # sun itself moves aside for a cloud, so where the ray ends proves nothing.
+            ray = svg[svg.index('class="sun-ray"'):]
+            def at(name):
+                return float(ray.split(name + '="')[1].split('"')[0])
+            return at("x2") - at("x1")
+        self.assertGreater(ray_length(self.icon(0.95)), ray_length(self.icon(0.5)))
+
+    def test_a_dull_day_has_a_dark_cloud_and_no_rays(self):
+        svg = self.icon(0.3)
+        self.assertNotIn('class="sun-ray"', svg)
+        self.assertIn("#cloud-dark", svg)
+
+    def test_a_sunny_day_with_a_shower_shows_both(self):
+        # The code is the day's worst weather; it is drawn beside the sun, not instead.
+        svg = self.icon(0.9, code=53)
+        self.assertEqual(svg.count('class="sun-ray"'), 8)
+        self.assertIn('class="drops"', svg)
+        self.assertIn("#cloud-light", svg)
+
+    def test_each_kind_of_weather_is_drawn(self):
+        for code, mark in ((63, 'class="drops"'), (81, 'class="drops"'), (73, 'class="flakes"'),
+                           (95, 'class="bolt"'), (45, 'class="fog"')):
+            self.assertIn(mark, self.icon(0.5, code), code)
+
+    def test_weather_codes(self):
+        kinds = _run_script(_dashboard(), ["precipitation"],
+                            "[0, 3, 45, 53, 63, 81, 73, 95].map(precipitation)")
+        self.assertEqual(kinds, ["", "", "fog", "drizzle", "rain", "showers", "snow", "storm"])
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class BillPanelTests(unittest.TestCase):
+    """The line across the month and the costs-against-credit bars."""
+
+    def run_js(self, functions, call):
+        return _run_script(_dashboard(), functions, call)
+
+    def model(self, days, projection=None, today="2026-11-03", fraction=0.5):
+        return self.run_js(["dayIndex", "pathModel"], "pathModel(%s, %s, %s, %s, %s, %s)" % (
+            json.dumps(days), json.dumps(projection), json.dumps("2026-11-01"),
+            json.dumps("2026-11-30"), json.dumps(today), fraction))
+
+    @staticmethod
+    def days(*nets, first="2026-11-01", no_data=()):
+        out = []
+        for index, net in enumerate(nets):
+            day = "2026-11-%02d" % (int(first[8:]) + index)
+            out.append({"day": day, "net": net, "no_data": day in no_data})
+        return out
+
+    def test_the_running_total_ends_each_day_and_today_partway(self):
+        model = self.model(self.days(-1.0, 2.0, -0.5), {"net": -6.0})
+        self.assertEqual([(p["x"], p["v"]) for p in model["points"]],
+                         [(0, 0), (1, -1.0), (2, 1.0), (2.5, 0.5)])
+        self.assertEqual((model["now"]["x"], model["now"]["v"]), (2.5, 0.5))
+
+    def test_it_heads_for_the_estimate_at_the_end_of_the_cycle(self):
+        model = self.model(self.days(-1.0, 2.0, -0.5), {"net": -6.0})
+        self.assertEqual((model["length"], model["ahead"]["x"], model["ahead"]["v"]),
+                         (30, 30, -6.0))
+        self.assertEqual((model["top"], model["bottom"]), (1.0, -6.0))
+
+    def test_no_estimate_yet_means_no_line_ahead(self):
+        self.assertIsNone(self.model(self.days(-1.0), None, today="2026-11-01")["ahead"])
+
+    def test_it_starts_at_the_first_day_with_readings(self):
+        days = self.days(0, 0, -2.0, -1.0, no_data=("2026-11-01", "2026-11-02"))
+        model = self.model(days, today="2026-11-04")
+        self.assertEqual(model["points"][0], {"x": 2, "v": 0})
+
+    def test_no_readings_draws_nothing(self):
+        self.assertIsNone(self.model(self.days(0, no_data=("2026-11-01",))))
+
+    def test_zero_is_always_on_the_scale(self):
+        model = self.model(self.days(-1.0, -2.0, -0.5), {"net": -9.0})
+        self.assertEqual(model["top"], 0)
+
+    def test_the_drawing_marks_today_and_the_estimate(self):
+        html = self.run_js(["dayIndex", "pathModel", "shortDate", "amount", "monthPathHtml"],
+                           "monthPathHtml(pathModel(%s, {net: -19.04}, '2026-11-01', '2026-11-30',"
+                           " '2026-11-03', 0.5), '2026-11-01', '2026-11-30')"
+                           % json.dumps(self.days(-1.0, -2.0, -0.5)))
+        self.assertIn('class="mp-dot credit"', html)
+        self.assertIn("$19.04 credit", html)
+        self.assertIn(">1 Nov<", html)
+        self.assertIn(">30 Nov<", html)
+
+    def ledger(self, import_cost, fixed, credit):
+        return self.run_js(["ledgerModel"], "ledgerModel(%s)" % json.dumps(
+            {"import_cost": import_cost, "fixed_charge": fixed, "export_credit": credit}))
+
+    def test_the_bars_share_one_scale_and_the_lead_is_the_net(self):
+        # November so far: costs 12.51 + 37.43 = 49.94 against 60.89 of credit.
+        model = self.ledger(12.51, 37.43, 60.89)
+        self.assertEqual(model["costs"], 49.94)
+        self.assertEqual((model["importPct"], model["dailyPct"], model["exportPct"]),
+                         (20.55, 61.47, 100))
+        self.assertEqual(model["surplus"], {"side": "credit", "from": 82.02, "to": 100})
+
+    def test_when_costs_win_the_costs_bar_leads(self):
+        model = self.ledger(30.0, 20.0, 40.0)
+        self.assertEqual(model["surplus"], {"side": "costs", "from": 80, "to": 100})
+
+    def test_even_has_no_lead(self):
+        self.assertIsNone(self.ledger(10.0, 10.0, 20.0)["surplus"])
+
+    def test_nothing_yet_does_not_divide_by_zero(self):
+        model = self.ledger(0, 0, 0)
+        self.assertEqual((model["importPct"], model["exportPct"], model["surplus"]), (0, 0, None))
 
 
 class PageWiringTests(unittest.TestCase):

@@ -22,6 +22,9 @@ FUNCTIONS = ["holding", "input"]
 # instantaneous grid power and adds up the energy itself, for inverters that
 # report what is flowing right now but keep no running total.
 READING_MODES = ["counters", "power"]
+# Optional lifetime kWh counters recorded alongside the grid ones. Nothing is
+# billed from them; they are kept for the solar outlook to learn from later.
+EXTRA_COUNTERS = ["solar_kwh", "house_kwh", "battery_in_kwh", "battery_out_kwh"]
 
 _lock = RLock()
 _cached = None
@@ -266,7 +269,29 @@ def validate(raw):
     _reject_overlaps(out["tariff"]["peak_windows"])
 
     _validate_registers(out["inverter"], registers)
+    out["location"] = _location(raw.get("location"))
     return out
+
+
+def _location(raw):
+    """Where the weather outlook looks, or None for no outlook.
+
+    Kept to two decimal places - about a kilometre - which is all a weather
+    forecast needs, and no closer than that is sent to the weather service.
+    """
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ConfigError("location must be an object with latitude and longitude.")
+    latitude, longitude = raw.get("latitude"), raw.get("longitude")
+    if latitude in (None, "") and longitude in (None, ""):
+        return None
+    if latitude in (None, "") or longitude in (None, ""):
+        raise ConfigError("location needs both a latitude and a longitude.")
+    return {
+        "latitude": round(_number(latitude, "location.latitude", -90, 90), 2),
+        "longitude": round(_number(longitude, "location.longitude", -180, 180), 2),
+    }
 
 
 def _validate_registers(inverter, raw_registers):
@@ -296,6 +321,12 @@ def _validate_registers(inverter, raw_registers):
         # Vendors disagree on which direction is positive, so it is a setting.
         power["import_is_positive"] = bool(spec.get("import_is_positive", True))
         kept["grid_power_kw"] = power
+
+    # The extras are optional: left out, or left at address 0, they are not read.
+    for name in EXTRA_COUNTERS:
+        spec = raw_registers.get(name)
+        if spec and spec.get("address"):
+            kept[name] = _register(spec, "inverter.registers." + name)
 
     if ("grid_import_kwh" in kept and "grid_export_kwh" in kept
             and kept["grid_import_kwh"]["address"] == kept["grid_export_kwh"]["address"]):

@@ -89,7 +89,7 @@ class Sampler:
         else:
             totals = meter.read_totals(cfg)
             store.add_sample(now, totals["import_total"], totals["export_total"],
-                             power_kw=self._live_power(cfg))
+                             power_kw=self._live_power(cfg), extras=self._extras(cfg))
         with self._lock:
             self.last_ok_at = now
             self.last_error = None
@@ -109,6 +109,18 @@ class Sampler:
             return meter.read_power(cfg)
         except Exception:
             return None
+
+    @staticmethod
+    def _extras(cfg):
+        """The optional solar, house and battery counters - or none of them.
+
+        Recorded for the outlook to learn from, never billed, so a failure here
+        must not cost the reading the bill is made from.
+        """
+        try:
+            return meter.read_extras(cfg, config.EXTRA_COUNTERS)
+        except Exception:
+            return {}
 
     def _sample_power(self, cfg, now):
         """Read grid power and add the energy since the last reading to the totals.
@@ -135,7 +147,7 @@ class Sampler:
                 imported += gained
                 exported += sent
 
-        store.add_sample(now, imported, exported, power_kw=power)
+        store.add_sample(now, imported, exported, power_kw=power, extras=self._extras(cfg))
         self._log_candidates(cfg, now)
         return {"import_total": round(imported, 4), "export_total": round(exported, 4),
                 "power_kw": power}

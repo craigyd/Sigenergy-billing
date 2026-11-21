@@ -158,6 +158,132 @@ function periodOptions(history) {
   return options;
 }
 
+/* --- the bill: the month's path, and costs against credit --- */
+
+function dayIndex(start, iso) {
+  const at = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  return Math.round((at(iso) - at(start)) / 86400000);
+}
+
+function pathModel(days, projection, start, end, today, dayFraction) {
+  // The running total through the cycle, one point at the end of each day, and
+  // today's point as far into today as it is. It starts at the first day with
+  // readings: before that nothing is known, and a flat line would claim $0.
+  const length = dayIndex(start, end) + 1;
+  const first = days.findIndex((d) => !d.no_data);
+  if (first === -1) return null;
+  let running = 0;
+  const points = [{ x: dayIndex(start, days[first].day), v: 0 }];
+  days.slice(first).forEach((d) => {
+    running += d.no_data ? 0 : d.net;
+    const x = dayIndex(start, d.day) + (d.day === today ? dayFraction : 1);
+    points.push({ x, v: +running.toFixed(2) });
+  });
+  const now = points[points.length - 1];
+  const ahead = projection ? { x: length, v: projection.net } : null;
+  // The line starts at zero, so zero is always on the scale.
+  const values = points.map((p) => p.v).concat(ahead ? [ahead.v] : []);
+  return { length, points, now, ahead,
+           top: Math.max(...values), bottom: Math.min(...values) };
+}
+
+function monthPathHtml(model, start, end) {
+  // Drawn stretched to the box; the dot and words are laid over it in HTML so
+  // they stay round and readable at any width. Cost above zero, credit below,
+  // as on the chart further down.
+  const span = model.top - model.bottom || 1;
+  const x = (i) => (1000 * i) / model.length;
+  const y = (v) => 24 + (252 * (model.top - v)) / span;
+  const zero = y(0);
+  const line = model.points.map((p) => x(p.x).toFixed(1) + "," + y(p.v).toFixed(1)).join(" ");
+  const first = model.points[0], now = model.now;
+  const area = `M${x(first.x).toFixed(1)},${zero.toFixed(1)} L${line.replace(/ /g, " L")} ` +
+               `L${x(now.x).toFixed(1)},${zero.toFixed(1)} Z`;
+  const pct = (px, py) => `left:${(px / 10).toFixed(2)}%;top:${(py / 3).toFixed(2)}%`;
+  const parts = [`<div class="mp-plot"><svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <clipPath id="mp-cost"><rect x="0" y="0" width="1000" height="${zero.toFixed(1)}"/></clipPath>
+      <clipPath id="mp-credit"><rect x="0" y="${zero.toFixed(1)}" width="1000" height="300"/></clipPath>
+      <linearGradient id="mp-stroke" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="300">
+        <stop offset="${(zero / 300).toFixed(3)}" stop-color="#fb7185"/>
+        <stop offset="${(zero / 300).toFixed(3)}" stop-color="#34d399"/>
+      </linearGradient>
+      <linearGradient id="mp-glow" gradientUnits="userSpaceOnUse" x1="0" y1="${zero.toFixed(1)}" x2="0" y2="300">
+        <stop offset="0" stop-color="#10b981" stop-opacity="0.05"/>
+        <stop offset="1" stop-color="#10b981" stop-opacity="0.35"/>
+      </linearGradient>
+    </defs>
+    <line class="mp-zero" x1="0" x2="1000" y1="${zero.toFixed(1)}" y2="${zero.toFixed(1)}"/>
+    <path d="${area}" clip-path="url(#mp-credit)" fill="url(#mp-glow)"/>
+    <path d="${area}" clip-path="url(#mp-cost)" fill="rgba(244, 63, 94, 0.18)"/>`];
+  if (model.ahead) {
+    parts.push(`<line class="mp-ahead" x1="${x(now.x).toFixed(1)}" y1="${y(now.v).toFixed(1)}"
+      x2="${x(model.ahead.x).toFixed(1)}" y2="${y(model.ahead.v).toFixed(1)}"/>`);
+  }
+  parts.push(`<polyline class="mp-line" points="${line}"/></svg>`);
+  parts.push(`<span class="mp-label mp-zero-label" style="top:${(zero / 3).toFixed(2)}%">${currency}0</span>`);
+  parts.push(`<span class="mp-dot ${now.v < 0 ? "credit" : "payable"}" style="${pct(x(now.x), y(now.v))}"></span>`);
+  if (model.ahead) {
+    const kind = model.ahead.v < 0 ? "credit" : "payable";
+    parts.push(`<span class="mp-end ${kind}" style="${pct(1000, y(model.ahead.v))}"></span>`);
+    parts.push(`<span class="mp-label mp-end-label ${kind}" style="top:${(y(model.ahead.v) / 3).toFixed(2)}%">` +
+               `${amount(model.ahead.v)}</span>`);
+  }
+  parts.push(`</div><span class="mp-label mp-start">${shortDate(start)}</span>`);
+  parts.push(`<span class="mp-label mp-finish">${shortDate(end)}</span>`);
+  return parts.join("");
+}
+
+function ledgerModel(totals) {
+  // Costs (import and daily charges) against credit (export), on one scale. The
+  // longer bar's lead over the shorter one is the net for the cycle.
+  const costs = totals.import_cost + totals.fixed_charge;
+  const credit = totals.export_credit;
+  const scale = Math.max(costs, credit) || 1;
+  const pct = (value) => +((100 * value) / scale).toFixed(2);
+  let surplus = null;
+  if (credit > costs) surplus = { side: "credit", from: pct(costs), to: 100 };
+  if (costs > credit) surplus = { side: "costs", from: pct(credit), to: 100 };
+  return { costs: +costs.toFixed(2), credit: +credit.toFixed(2),
+           importPct: pct(totals.import_cost), dailyPct: pct(totals.fixed_charge),
+           exportPct: pct(credit), surplus };
+}
+
+function showLedger(totals, trustworthy) {
+  const model = trustworthy ? ledgerModel(totals) : null;
+  const width = (id, value) => { $(id).style.width = (model ? value : 0) + "%"; };
+  width("seg-import", model && model.importPct);
+  width("seg-daily", model && model.dailyPct);
+  width("seg-export", model && model.exportPct);
+  ["costs", "credit"].forEach((side) => {
+    const element = $("surplus-" + side);
+    const lead = model && model.surplus && model.surplus.side === side ? model.surplus : null;
+    element.style.left = (lead ? lead.from : 0) + "%";
+    element.style.width = (lead ? lead.to - lead.from : 0) + "%";
+    element.hidden = !lead;
+  });
+  $("costs-total").textContent = model ? money(model.costs) : "--";
+  $("export-credit").textContent = model ? money(model.credit) : "--";
+}
+
+function showMonthPath(data, trustworthy) {
+  const box = $("month-path");
+  const today = data.today ? data.today.day : null;
+  const now = new Date();
+  const fraction = (now.getHours() * 60 + now.getMinutes()) / 1440;
+  const model = trustworthy && data.days
+    ? pathModel(data.days, data.projection, data.cycle.start, data.cycle.end, today, fraction)
+    : null;
+  if (!model) {
+    box.innerHTML = "";
+    box.removeAttribute("aria-label");
+    return;
+  }
+  box.innerHTML = monthPathHtml(model, data.cycle.start, data.cycle.end);
+  box.setAttribute("aria-label", amount(model.now.v) + " so far" +
+    (model.ahead ? ", heading for " + amount(model.ahead.v) + " by " + shortDate(data.cycle.end) : ""));
+}
+
 /* --- live card --- */
 
 async function refreshLive() {
@@ -198,16 +324,19 @@ async function refreshLive() {
     const cash = (value) => (trustworthy ? money(value) : "--");
 
     $("import-kwh").textContent = kwh(totals.import_kwh);
-    $("import-cost").textContent = trustworthy ? "+" + money(totals.import_cost) : "";
+    $("import-cost").textContent = cash(totals.import_cost);
     $("export-kwh").textContent = kwh(totals.export_kwh);
-    $("export-credit").textContent = trustworthy ? "-" + money(totals.export_credit) : "";
     $("fixed-total").textContent = money(totals.fixed_charge);
-    $("cycle-days").textContent = totals.days + (totals.days === 1 ? " day" : " days") + " so far";
+    $("cycle-days").textContent = totals.days + (totals.days === 1 ? " day" : " days");
+    showLedger(totals, trustworthy);
+    showMonthPath(data, trustworthy);
 
     if (data.today) {
-      $("today-net").textContent = cash(data.today.net);
+      const net = $("today-net");
+      net.textContent = trustworthy ? amount(data.today.net) : "--";
+      net.className = "today-net " + (trustworthy ? (data.today.net < 0 ? "credit" : "payable") : "");
       $("today-detail").textContent = trustworthy
-        ? data.today.import_kwh.toFixed(1) + " in / " + data.today.export_kwh.toFixed(1) + " out"
+        ? data.today.import_kwh.toFixed(1) + " kWh in, " + data.today.export_kwh.toFixed(1) + " out"
         : "";
     }
 
@@ -415,6 +544,162 @@ function cycleRows(cycles) {
   }));
 }
 
+/* --- the next seven days --- */
+
+function amount(net) {
+  return currency + Math.abs(net).toFixed(2) + (net < 0 ? " credit" : "");
+}
+
+// What falls from the sky, from Open-Meteo's weather code (WMO). The code is the
+// day's worst weather, so it is drawn beside the sun, never instead of it.
+function precipitation(code) {
+  if (code === 45 || code === 48) return "fog";
+  if (code >= 51 && code <= 57) return "drizzle";
+  if (code >= 61 && code <= 67) return "rain";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+  if (code >= 80 && code <= 82) return "showers";
+  if (code >= 95) return "storm";
+  return "";
+}
+
+function skyIcon(share, code) {
+  // The sun glows brighter and throws longer rays the more of a cloudless
+  // day's sunshine is forecast; clouds thicken as it falls.
+  const fall = precipitation(code);
+  const cloudy = share < 0.85 || fall !== "";
+  const dull = share < 0.45;
+  const cx = cloudy ? 25 : 32;
+  const cy = cloudy ? 24 : 30;
+  const parts = [];
+  parts.push(`<circle class="sun-halo" cx="${cx}" cy="${cy}" r="${(14 + 16 * share).toFixed(1)}"
+    fill="url(#sun-halo)" opacity="${(0.25 + 0.75 * share).toFixed(2)}"/>`);
+  if (!dull) {
+    const reach = 15 + 3 + 7 * share;
+    for (let ray = 0; ray < 8; ray++) {
+      const angle = (Math.PI / 4) * ray;
+      const x1 = cx + 15 * Math.cos(angle), y1 = cy + 15 * Math.sin(angle);
+      const x2 = cx + reach * Math.cos(angle), y2 = cy + reach * Math.sin(angle);
+      parts.push(`<line class="sun-ray" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}"
+        x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" opacity="${share.toFixed(2)}"/>`);
+    }
+  }
+  parts.push(`<circle class="sun-core" cx="${cx}" cy="${cy}" r="11" fill="url(#sun-core)"
+    opacity="${dull ? 0.35 : 1}"/>`);
+  if (cloudy) {
+    const scale = Math.min(Math.max(1.25 - share, 0.72), 1.1).toFixed(2);
+    parts.push(`<g class="cloud" fill="url(${dull ? "#cloud-dark" : "#cloud-light"})"
+      transform="translate(34 46) scale(${scale}) translate(-34 -46)">
+      <circle cx="24" cy="44" r="8"/><circle cx="34" cy="38" r="11"/><circle cx="44" cy="44" r="8"/>
+      <rect x="24" y="44" width="20" height="8"/></g>`);
+  }
+  if (fall === "drizzle") {
+    parts.push(`<g class="drops">${[26, 34, 42].map((x) =>
+      `<line x1="${x}" y1="56" x2="${x - 1}" y2="59"/>`).join("")}</g>`);
+  } else if (fall === "rain" || fall === "showers") {
+    const xs = fall === "rain" ? [25, 33, 41] : [30, 40];
+    parts.push(`<g class="drops">${xs.map((x) =>
+      `<line x1="${x}" y1="55" x2="${x - 3}" y2="62"/>`).join("")}</g>`);
+  } else if (fall === "snow") {
+    parts.push(`<g class="flakes">${[26, 34, 42].map((x, i) =>
+      `<circle cx="${x}" cy="${57 + (i % 2) * 3}" r="1.8"/>`).join("")}</g>`);
+  } else if (fall === "storm") {
+    parts.push(`<polygon class="bolt" points="36,52 30,60 34,60 31,66 40,57 35,57 38,52"/>`);
+  } else if (fall === "fog") {
+    parts.push(`<g class="fog">${[54, 59].map((y) =>
+      `<line x1="16" y1="${y}" x2="52" y2="${y}"/>`).join("")}</g>`);
+  }
+  return `<svg viewBox="0 0 64 66" aria-hidden="true">${parts.join("")}</svg>`;
+}
+
+function gaugeScale(days) {
+  // One scale for the week, cost at one end and credit at the other, so the
+  // days can be compared at a glance. Zero is always on it.
+  const top = Math.max(0, ...days.map((d) => d.high));
+  const bottom = Math.min(0, ...days.map((d) => d.low));
+  const span = top - bottom || 1;
+  return (value) => +((100 * (top - value)) / span).toFixed(1);
+}
+
+function gauge(at, d) {
+  // Where the day's range, estimate and zero sit on the week's scale - and where
+  // zero falls inside the range, so the part that costs is red and the rest green.
+  const hi = at(d.high), lo = at(d.low), zero = at(0);
+  const zeroIn = lo > hi ? Math.min(Math.max((100 * (zero - hi)) / (lo - hi), 0), 100)
+                         : (d.net < 0 ? 0 : 100);
+  return { hi, lo, dot: at(d.net), zero, zeroIn: +zeroIn.toFixed(1) };
+}
+
+function outlookView(data) {
+  // What the card says and draws, worked out apart from the page so it can be tested.
+  const none = (note) => ({ total: "", kind: "", tiles: [], note });
+  if (!data) return none("Outlook unavailable.");
+  if (data.state === "no_location") return none("Set your location in Settings.");
+  if (data.state === "learning") {
+    return none("Needs " + data.needed + " days with weather. " + data.days + " so far.");
+  }
+  if (data.state !== "ok") {
+    return none(data.weather && data.weather.last_error ? "Weather unavailable."
+                                                        : "Fetching weather.");
+  }
+  const at = gaugeScale(data.days);
+  const tiles = data.days.map((d) => ({
+    name: d.weekday + " " + Number(d.day.slice(8)),
+    sky: d.sky,
+    temp: Math.round(d.temp_c) + "\u00b0",
+    amount: (d.rough ? "~" : "") + amount(d.net),
+    kind: d.net < 0 ? "credit" : "payable",
+    rough: !!d.rough,
+    share: d.sun_share,
+    code: d.code,
+    range: "Likely " + amount(d.high) + " to " + amount(d.low),
+    gauge: gauge(at, d),
+  }));
+  const notes = ["Usually within " + currency + data.typical_miss.toFixed(2) + " a day."];
+  if (data.days.some((d) => d.rough)) notes.push("~ Weather unlike any day recorded yet.");
+  return { total: amount(data.net), kind: data.net < 0 ? "credit" : "payable", tiles,
+           note: notes.join(" ") };
+}
+
+let outlookShown = false;
+
+function showOutlook(data) {
+  const view = outlookView(data);
+  const total = $("outlook-total");
+  total.textContent = view.total;
+  total.className = "week-total " + view.kind;
+  $("outlook-note").textContent = view.note;
+  const strip = $("forecast");
+  strip.innerHTML = view.tiles.map((tile, index) => `
+    <div class="day ${tile.rough ? "rough" : ""}" role="listitem" style="--sun:${tile.share};--i:${index}"
+         title="${tile.range}"
+         aria-label="${tile.name}, ${tile.sky}, ${tile.temp}, ${tile.amount}">
+      <div class="day-sky">${skyIcon(tile.share, tile.code)}</div>
+      <div class="day-when"><span class="day-name">${tile.name}</span>
+        <span class="day-weather">${tile.sky} ${tile.temp}</span></div>
+      <div class="gauge" style="--hi:${tile.gauge.hi}%;--lo:${tile.gauge.lo}%;--dot:${tile.gauge.dot}%;--zero:${tile.gauge.zero}%;--zero-in:${tile.gauge.zeroIn}%">
+        <span class="gauge-zero"></span><span class="gauge-range"></span>
+        <span class="gauge-dot ${tile.kind}"></span></div>
+      <div class="day-amount ${tile.kind}">${tile.amount}</div>
+    </div>`).join("");
+  // The one moment of motion: the week's gauges grow in, first time only.
+  if (!outlookShown && view.tiles.length) {
+    strip.classList.add("reveal");
+    outlookShown = true;
+  } else {
+    strip.classList.remove("reveal");
+  }
+}
+
+async function refreshOutlook() {
+  try {
+    const data = await getJson("/api/outlook");
+    currency = data.currency_symbol || currency;
+    showOutlook(data);
+  } catch (err) {
+    showOutlook(null);
+  }
+}
+
 /* --- history: every cycle, and the running total --- */
 
 let lastHistory = null;
@@ -537,7 +822,10 @@ async function start() {
   await refreshLive();
   await refreshHistory();
   await refreshDaily();
+  await refreshOutlook();
   setInterval(refreshLive, pollSeconds * 1000);
+  // The forecast is fetched every few hours; checking every ten minutes is plenty.
+  setInterval(refreshOutlook, 10 * 60 * 1000);
   // The daily chart and the history change far more slowly than the live figure.
   setInterval(async () => {
     await refreshHistory();
