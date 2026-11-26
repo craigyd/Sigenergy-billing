@@ -113,7 +113,7 @@ def _build_days(cfg, start, end):
         # off, and a cycle from before it was installed would show a plausible
         # bill made entirely of standing charges.
         no_data = found["covered_seconds"] <= 0
-        priced = billing.price_day(found, cfg["tariff"], include_fixed=not no_data)
+        priced = billing.price_day(found, billing.tariff_on(cfg, day), include_fixed=not no_data)
         priced.update({
             "no_data": no_data,
             "day": day.isoformat(),
@@ -216,7 +216,7 @@ def _cycle(cfg, start, end, today=None):
     if end >= today:
         rows = _build_days(cfg, start, end)
         return rows, _summarise(rows)
-    pricing = repr((cfg["tariff"], cfg["sampling"]))
+    pricing = repr((cfg["tariff"], cfg.get("tariff_changes"), cfg["sampling"]))
     signature = store.samples_signature(start, end)
     cached = _finished_cycles.get(start)
     if cached and cached[0] == (pricing, end, signature):

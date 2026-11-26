@@ -152,6 +152,21 @@ def allocate(samples, windows, max_gap_seconds, max_kw=None):
     return days
 
 
+def tariff_on(cfg, day):
+    """The tariff in force on `day`.
+
+    The latest rate change starting on or before it, or the tariff's own rates
+    before the first one. Peak windows and everything else come from the tariff.
+    """
+    found = None
+    for change in cfg.get("tariff_changes") or []:
+        if change["from"] <= day.isoformat():
+            found = change
+    if found is None:
+        return cfg["tariff"]
+    return dict(cfg["tariff"], daily_fixed=found["daily_fixed"], rates=found["rates"])
+
+
 def price_day(day_energy, tariff, include_fixed=True):
     """Cost, credit, fixed charge and net for one day's energy.
 

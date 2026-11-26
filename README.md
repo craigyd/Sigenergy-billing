@@ -181,11 +181,23 @@ in that band. On a New Zealand bill that usually means:
 - **Export:** the retailer's buy-back rate **plus** any network export credit. These are
   easy to miss: a 21c buy-back with a 7c network credit is 28c.
 - **Daily charge:** every per-day line added together - network, metering, admin.
-- **Then add GST (× 1.15)** to all of them, exports included. GST is charged on the
-  bill's net, so it scales your credits too. The dashboard never adds GST itself.
+- **Then add GST (× 1.15)** to the import rates and the daily charge. Exports get GST
+  only if you are registered for GST - a household is not, so leave them as they are.
+  The dashboard never adds GST itself.
 
 A worked example, before GST: peak import 20.95c network + 18c energy × 1.05 + 0.2c
-levy = 40.05c, so 46.06c with GST. Peak export 7c + 21c = 28c, so 32.2c.
+levy = 40.05c, so 46.06c with GST. Peak export 7c + 21c = 28c, with no GST on top.
+
+Some retailers have added GST to household export payments by mistake - one wrote to
+its customers about it in November 2026. If your bill shows GST on your credits,
+match what the bill pays, and add a rate change for the day they stop.
+
+### When your rates change
+
+Add a **rate change** in Settings: the date it starts, and the daily charge and the
+four rates from that day on. Days before it keep the rates they were billed at, so
+past months and the running total do not move. Add one each time your retailer
+changes its prices.
 
 Your inverter's meter can read a few percent differently from the retailer's, so
 expect the dashboard to land close to the bill, not on the cent.
@@ -305,9 +317,9 @@ whole history came to, including everything exporting has earned.
 
 Under the bill, **Since** is the running total from the first reading to now.
 
-Everything is priced at the rates in Settings *today*. If your rates change, past
-months are re-priced at the new ones too, so read an old month off against its own
-invoice before you change them.
+Each day is priced at the rates in force on that day - see *When your rates change*.
+Editing the tariff itself reprices every day before your first rate change, which is
+right for correcting a mistake and wrong for a price rise.
 
 ## How a day is worked out
 

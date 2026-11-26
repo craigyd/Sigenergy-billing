@@ -103,6 +103,7 @@ def _peak_shares(days, windows):
 
 
 def _price(import_kwh, export_kwh, peak_day, shares, tariff):
+    """Net for a day's energy at `tariff` - the rates in force on that day."""
     import_share, export_share = shares if peak_day else (0.0, 0.0)
     energy = {
         "peak": {"import_kwh": import_kwh * import_share,
@@ -114,12 +115,13 @@ def _price(import_kwh, export_kwh, peak_day, shares, tariff):
 
 
 class Model:
-    def __init__(self, days, tariff):
+    def __init__(self, days, cfg):
         self.days = days
-        self.tariff = tariff
+        self.cfg = cfg
+        self.tariff = cfg["tariff"]
         self.radiation_scale = _spread([d["radiation"] for d in days])
         self.temp_scale = _spread([d["temp"] for d in days])
-        self.shares = _peak_shares(days, tariff["peak_windows"])
+        self.shares = _peak_shares(days, self.tariff["peak_windows"])
 
     def neighbours(self, radiation, temp, leave_out=None):
         def distance(d):
@@ -131,12 +133,14 @@ class Model:
     def predict(self, day, radiation, temp, leave_out=None):
         near = self.neighbours(radiation, temp, leave_out)
         peak_day = has_peak(day, self.tariff["peak_windows"])
+        # A coming day is priced at the rates in force on it, not today's.
+        tariff = billing.tariff_on(self.cfg, day)
         import_kwh = sum(d["import_kwh"] for d in near) / len(near)
         export_kwh = sum(d["export_kwh"] for d in near) / len(near)
-        each = [_price(d["import_kwh"], d["export_kwh"], peak_day, self.shares, self.tariff)
+        each = [_price(d["import_kwh"], d["export_kwh"], peak_day, self.shares, tariff)
                 for d in near]
         return {
-            "net": _price(import_kwh, export_kwh, peak_day, self.shares, self.tariff),
+            "net": _price(import_kwh, export_kwh, peak_day, self.shares, tariff),
             "low": min(each),
             "high": max(each),
             "import_kwh": import_kwh,
@@ -183,7 +187,7 @@ def build(cfg, rows, weather, today):
     if not coming:
         return {"state": "no_weather"}
 
-    model = Model(days, cfg["tariff"])
+    model = Model(days, cfg)
     miss, guess_miss = model.typical_miss()
     out = []
     for day, seen in coming:

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -69,6 +69,71 @@ class ConfigTests(unittest.TestCase):
             config.validate(raw)
 
 
+def change(starts, export=0.28, daily=1.7825):
+    return {"from": starts, "daily_fixed": daily,
+            "rates": {"peak": {"import": 0.4606, "export": export},
+                      "offpeak": {"import": 0.3061, "export": 0.16}}}
+
+
+class RateChangeTests(unittest.TestCase):
+    def validate(self, changes):
+        raw = raw_config()
+        raw["tariff_changes"] = changes
+        return config.validate(raw)["tariff_changes"]
+
+    def test_none_is_fine(self):
+        self.assertEqual(self.validate(None), [])
+        self.assertEqual(self.validate([]), [])
+
+    def test_they_are_kept_oldest_first(self):
+        found = self.validate([change("2027-06-01"), change("2027-01-01")])
+        self.assertEqual([c["from"] for c in found], ["2027-01-01", "2027-06-01"])
+
+    def test_two_on_the_same_day_are_refused(self):
+        with self.assertRaises(config.ConfigError):
+            self.validate([change("2027-01-01"), change("2027-01-01", export=0.3)])
+
+    def test_a_bad_date_is_refused(self):
+        for bad in ("2027-13-01", "next year", ""):
+            with self.assertRaises(config.ConfigError, msg=bad):
+                self.validate([change(bad)])
+
+    def test_a_change_needs_all_its_rates(self):
+        broken = change("2027-01-01")
+        del broken["rates"]["offpeak"]
+        with self.assertRaises(config.ConfigError):
+            self.validate([broken])
+
+
+class TariffOnTests(unittest.TestCase):
+    """Which rates a day is priced at."""
+
+    CFG = {"tariff": {"daily_fixed": 1.78, "peak_windows": ["shared"],
+                      "rates": {"peak": {"import": 0.46, "export": 0.322}}},
+           "tariff_changes": [change("2027-01-01", export=0.28),
+                              change("2027-04-01", export=0.25, daily=1.90)]}
+
+    def rates_on(self, iso):
+        from app import billing
+        tariff = billing.tariff_on(self.CFG, date.fromisoformat(iso))
+        return tariff["rates"]["peak"]["export"], tariff["daily_fixed"], tariff["peak_windows"]
+
+    def test_before_the_first_change_the_tariff_s_own_rates(self):
+        self.assertEqual(self.rates_on("2026-12-31"), (0.322, 1.78, ["shared"]))
+
+    def test_from_the_day_a_change_starts(self):
+        self.assertEqual(self.rates_on("2027-01-01"), (0.28, 1.7825, ["shared"]))
+
+    def test_the_latest_change_that_has_started(self):
+        self.assertEqual(self.rates_on("2027-03-31"), (0.28, 1.7825, ["shared"]))
+        self.assertEqual(self.rates_on("2027-04-01"), (0.25, 1.90, ["shared"]))
+
+    def test_no_changes_means_the_tariff(self):
+        from app import billing
+        cfg = {"tariff": self.CFG["tariff"]}
+        self.assertIs(billing.tariff_on(cfg, date(2030, 1, 1)), cfg["tariff"])
+
+
 class SaveRoundTripTests(unittest.TestCase):
     """Through the real file: saved, then read back by a fresh load."""
 
@@ -93,6 +158,13 @@ class SaveRoundTripTests(unittest.TestCase):
         config.save(config.to_wire(loaded))
         self.assertEqual(config.load(force=True)["location"]["longitude"], 174.78)
 
+    def test_rate_changes_survive_a_save(self):
+        raw = raw_config()
+        raw["tariff_changes"] = [change("2027-01-01")]
+        config.save(raw)
+        config.save(config.to_wire(config.load(force=True)))
+        self.assertEqual(config.load(force=True)["tariff_changes"], [change("2027-01-01")])
+
 
 def _node():
     return shutil.which("node")
@@ -106,7 +178,7 @@ class SettingsPageSaveTests(unittest.TestCase):
     send is deleted by the next save, so this runs the page's own collectForm.
     """
 
-    def collect(self, fields):
+    def collect(self, fields, changes=()):
         with open(os.path.join(HERE, "static", "settings.js"), encoding="utf-8") as fh:
             body = fh.read()
         start = body.index("const REGISTERS")
@@ -118,11 +190,15 @@ class SettingsPageSaveTests(unittest.TestCase):
         script = "\n".join([
             registers,
             "const values = %s;" % json.dumps(fields),
+            # Each rate change row answers querySelector('.name') with its value.
+            "const rows = %s.map((row) => ({ querySelector: (sel) =>"
+            " ({ value: String(row[sel.slice(1)]) }) }));" % json.dumps(list(changes)),
             "const $ = (id) => (id === 'windows' ? { querySelectorAll: () => [] }"
+            " : id === 'changes' ? { querySelectorAll: () => rows }"
             " : (id in values ? { value: String(values[id]) } : null));",
         ] + [function(name) for name in ("connectionFields", "readRegisterForm", "readLearnForm",
                                          "readWindows", "readExtras", "readLocation",
-                                         "collectForm")]
+                                         "readChange", "readChanges", "collectForm")]
           + ["console.log(JSON.stringify(collectForm()));"])
         result = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -162,6 +238,16 @@ class SettingsPageSaveTests(unittest.TestCase):
         sent = self.collect(self.form(latitude="-41.29"))
         with self.assertRaises(config.ConfigError):
             config.validate(sent)
+
+    def test_the_rate_changes_the_page_sends_are_kept(self):
+        row = {"change-from": "2027-01-01", "change-daily": 1.7825,
+               "change-peak-import": 0.4606, "change-peak-export": 0.28,
+               "change-offpeak-import": 0.3061, "change-offpeak-export": 0.16}
+        saved = config.validate(self.collect(self.form(), changes=[row]))
+        self.assertEqual(saved["tariff_changes"], [{
+            "from": "2027-01-01", "daily_fixed": 1.7825,
+            "rates": {"peak": {"import": 0.4606, "export": 0.28},
+                      "offpeak": {"import": 0.3061, "export": 0.16}}}])
 
 
 class StoreTests(unittest.TestCase):

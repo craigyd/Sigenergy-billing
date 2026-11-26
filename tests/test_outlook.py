@@ -81,6 +81,23 @@ class PricingTests(unittest.TestCase):
         self.assertAlmostEqual(result["net"], 5 * -2.20 + 2 * -1.80)
 
 
+class RateChangeTests(unittest.TestCase):
+    """A coming day is priced at the rates in force on it."""
+
+    def test_days_from_a_rate_change_use_its_rates(self):
+        # From Tuesday 24th exports earn double: weekday out 5 x 0.60 + 15 x 0.40 = 9.00,
+        # weekend out 20 x 0.40 = 8.00. Sunday and Monday keep the old rates.
+        rates = {"peak": {"import": 0.40, "export": 0.60},
+                 "offpeak": {"import": 0.30, "export": 0.40}}
+        cfg = dict(CFG, tariff_changes=[{"from": "2026-11-24", "daily_fixed": 1.00, "rates": rates}])
+        rows, weather = steady_history()
+        nets = {d["weekday"]: d["net"] for d in outlook.build(cfg, rows, weather, TODAY)["days"]}
+        self.assertAlmostEqual(nets["Sun"], 1.20 - 4.00 + 1.00)
+        self.assertAlmostEqual(nets["Mon"], 1.30 - 4.50 + 1.00)
+        self.assertAlmostEqual(nets["Tue"], 1.30 - 9.00 + 1.00)
+        self.assertAlmostEqual(nets["Sat"], 1.20 - 8.00 + 1.00)
+
+
 class WeatherMattersTests(unittest.TestCase):
     """Days where export follows the sun: the outlook must follow it too."""
 
@@ -91,7 +108,7 @@ class WeatherMattersTests(unittest.TestCase):
             sun = 5.0 + offset                       # 6 to 31 MJ
             self.rows.append(row(day, max(0.0, 10 - sun / 3), sun))
             self.weather[day.isoformat()] = sky(sun)
-        self.model = outlook.Model(outlook.training_days(self.rows, self.weather, TODAY), TARIFF)
+        self.model = outlook.Model(outlook.training_days(self.rows, self.weather, TODAY), {"tariff": TARIFF})
 
     def test_a_sunny_day_earns_and_a_dull_one_costs(self):
         sunday = TODAY + timedelta(days=1)
@@ -161,7 +178,7 @@ class TypicalMissTests(unittest.TestCase):
                     if d.weekday() >= 5][:8]
         rows = [row(day, 0.0, float(i)) for i, day in enumerate(weekends)]
         weather = {day.isoformat(): sky(20.0) for day in weekends}
-        model = outlook.Model(outlook.training_days(rows, weather, TODAY), TARIFF)
+        model = outlook.Model(outlook.training_days(rows, weather, TODAY), {"tariff": TARIFF})
         exported = list(range(8))
         by_hand = [0.20 * abs(sum(exported[:i] + exported[i + 1:]) / 7 - e)
                    for i, e in enumerate(exported)]

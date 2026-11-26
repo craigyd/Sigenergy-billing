@@ -236,6 +236,73 @@ function readWindows() {
   }));
 }
 
+/* --- rate changes --- */
+
+const CHANGE_FIELDS = [
+  ["change-daily", "Daily charge"],
+  ["change-peak-import", "Peak import"],
+  ["change-peak-export", "Peak export"],
+  ["change-offpeak-import", "Off-peak import"],
+  ["change-offpeak-export", "Off-peak export"],
+];
+
+function latestRates() {
+  // A new change starts from the rates in force now: the last change, or the
+  // tariff above if there is none yet. Usually only one or two of them move.
+  const rows = $("changes").querySelectorAll(".change-row");
+  if (rows.length) return readChange(rows[rows.length - 1]);
+  return {
+    daily_fixed: Number($("daily-fixed").value),
+    rates: {
+      peak: { import: Number($("peak-import").value), export: Number($("peak-export").value) },
+      offpeak: { import: Number($("offpeak-import").value), export: Number($("offpeak-export").value) },
+    },
+  };
+}
+
+function firstOfNextMonth() {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0") + "-01";
+}
+
+function addChange(change) {
+  const start = change || Object.assign({ from: firstOfNextMonth() }, latestRates());
+  const values = [start.daily_fixed, start.rates.peak.import, start.rates.peak.export,
+                  start.rates.offpeak.import, start.rates.offpeak.export];
+  const row = document.createElement("div");
+  row.className = "change-row";
+  row.innerHTML = `
+    <div class="field" style="margin:0">
+      <label>From</label><input type="date" class="change-from" aria-label="From" value="${start.from}">
+    </div>
+    ${CHANGE_FIELDS.map(([name, label], index) => `
+    <div class="field" style="margin:0">
+      <label>${label}</label>
+      <input type="number" step="0.0001" min="0" class="${name}" aria-label="${label}"
+             value="${values[index]}">
+    </div>`).join("")}
+    <button type="button" class="remove-change">Remove</button>`;
+  row.querySelector(".remove-change").addEventListener("click", () => row.remove());
+  $("changes").appendChild(row);
+}
+
+function readChange(row) {
+  const value = (name) => Number(row.querySelector("." + name).value);
+  return {
+    from: row.querySelector(".change-from").value,
+    daily_fixed: value("change-daily"),
+    rates: {
+      peak: { import: value("change-peak-import"), export: value("change-peak-export") },
+      offpeak: { import: value("change-offpeak-import"), export: value("change-offpeak-export") },
+    },
+  };
+}
+
+function readChanges() {
+  return Array.from($("changes").querySelectorAll(".change-row")).map(readChange);
+}
+
 /* --- register finder --- */
 
 function describeMove(move) {
@@ -439,6 +506,8 @@ function fillForm(cfg) {
 
   $("windows").innerHTML = "";
   cfg.tariff.peak_windows.forEach(addWindow);
+  $("changes").innerHTML = "";
+  (cfg.tariff_changes || []).forEach(addChange);
 
   $("interval-seconds").value = cfg.sampling.interval_seconds;
   $("max-kw").value = cfg.sampling.max_kw;
@@ -493,6 +562,7 @@ function collectForm() {
       },
       peak_windows: readWindows(),
     },
+    tariff_changes: readChanges(),
     billing: { cycle_start_day: Number($("cycle-start-day").value) },
     sampling: {
       interval_seconds: Number($("interval-seconds").value),
@@ -559,6 +629,7 @@ function start() {
   });
   $("reading-mode").addEventListener("change", showFormsForMode);
   $("add-window").addEventListener("click", () => addWindow(null));
+  $("add-change").addEventListener("click", () => addChange(null));
   $("scan-btn").addEventListener("click", doScan);
   $("watch-btn").addEventListener("click", doWatch);
   $("tick-all-btn").addEventListener("click", () => {

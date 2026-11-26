@@ -179,6 +179,29 @@ class HistoryEndpointTests(StoreCase):
         self.assertAlmostEqual(sum(d["net"] for d in live["days"]), live["totals"]["net"],
                                delta=0.01 * len(live["days"]))
 
+    def test_a_rate_change_reprices_only_the_days_from_its_start(self):
+        before = self.get()
+        start = before["cycles"][-1]["start"]          # the first of this month
+        self.cfg["tariff_changes"] = [{"from": start, "daily_fixed": DAILY, "rates": {
+            "peak": {"import": IMPORT_RATE, "export": EXPORT_RATE * 2},
+            "offpeak": {"import": IMPORT_RATE, "export": EXPORT_RATE * 2}}}]
+        after = self.get()
+        # Finished months - already priced and kept - are untouched.
+        self.assertEqual(after["cycles"][:2], before["cycles"][:2])
+        # This month's exports now earn double.
+        now, was = after["cycles"][-1], before["cycles"][-1]
+        self.assertAlmostEqual(now["export_credit"], was["export_credit"] * 2, delta=0.02)
+        self.assertAlmostEqual(after["all_time"]["net"],
+                               before["all_time"]["net"] - was["export_credit"], delta=0.02)
+
+    def test_a_rate_change_reaches_a_finished_month_already_kept(self):
+        before = self.get()["cycles"][1]
+        self.cfg["tariff_changes"] = [{"from": before["start"], "daily_fixed": DAILY * 3, "rates": {
+            "peak": {"import": IMPORT_RATE, "export": EXPORT_RATE},
+            "offpeak": {"import": IMPORT_RATE, "export": EXPORT_RATE}}}]
+        after = self.get()["cycles"][1]
+        self.assertAlmostEqual(after["fixed_charge"], before["fixed_charge"] * 3, delta=0.02)
+
     def test_a_cycle_matches_what_the_daily_chart_says_for_it(self):
         cycles = self.get()["cycles"]
         daily = self.client.get("/api/daily?cycle=" + cycles[1]["start"]).get_json()["totals"]

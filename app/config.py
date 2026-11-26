@@ -7,6 +7,7 @@ Nothing about the user's own setup is hardcoded anywhere else.
 import json
 import os
 import shutil
+from datetime import date
 from threading import RLock
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -230,14 +231,7 @@ def validate(raw):
         },
     }
 
-    for band in ("peak", "offpeak"):
-        band_rates = _need(rates, band, "tariff.rates")
-        out["tariff"]["rates"][band] = {
-            "import": _number(_need(band_rates, "import", "tariff.rates." + band),
-                              "tariff.rates.%s.import" % band, 0),
-            "export": _number(_need(band_rates, "export", "tariff.rates." + band),
-                              "tariff.rates.%s.export" % band, 0),
-        }
+    out["tariff"]["rates"] = _rates(rates, "tariff.rates")
 
     windows = tariff.get("peak_windows")
     if windows is None:
@@ -270,7 +264,55 @@ def validate(raw):
 
     _validate_registers(out["inverter"], registers)
     out["location"] = _location(raw.get("location"))
+    out["tariff_changes"] = _tariff_changes(raw.get("tariff_changes"))
     return out
+
+
+def _rates(raw, where):
+    rates = {}
+    for band in ("peak", "offpeak"):
+        band_rates = _need(raw, band, where)
+        rates[band] = {
+            "import": _number(_need(band_rates, "import", where + "." + band),
+                              "%s.%s.import" % (where, band), 0),
+            "export": _number(_need(band_rates, "export", where + "." + band),
+                              "%s.%s.export" % (where, band), 0),
+        }
+    return rates
+
+
+def _tariff_changes(raw):
+    """Rates that start on a date, oldest first.
+
+    Each is a full set - daily charge and all four rates - in force from its
+    date until the next change. Days before the first change keep the tariff's
+    own rates, so a new price never reprices the months already billed.
+    The peak windows are shared by all of them.
+    """
+    if not raw:
+        return []
+    if not isinstance(raw, list):
+        raise ConfigError("tariff_changes must be a list.")
+    changes = []
+    for index, change in enumerate(raw):
+        where = "tariff_changes[%d]" % index
+        if not isinstance(change, dict):
+            raise ConfigError("%s must be an object." % where)
+        starts = _need(change, "from", where)
+        try:
+            starts = date.fromisoformat(str(starts)).isoformat()
+        except ValueError:
+            raise ConfigError("%s.from must be a date like 2027-01-01." % where)
+        changes.append({
+            "from": starts,
+            "daily_fixed": _number(_need(change, "daily_fixed", where), where + ".daily_fixed", 0),
+            "rates": _rates(_need(change, "rates", where), where + ".rates"),
+        })
+    changes.sort(key=lambda change: change["from"])
+    for earlier, later in zip(changes, changes[1:]):
+        if earlier["from"] == later["from"]:
+            raise ConfigError("Two rate changes start on %s - keep one." % later["from"])
+    return changes
 
 
 def _location(raw):
