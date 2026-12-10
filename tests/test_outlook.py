@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -135,6 +135,51 @@ class WeatherMattersTests(unittest.TestCase):
         self.assertTrue(self.model.unlike_anything_recorded(1.0, 15.0))
         self.assertTrue(self.model.unlike_anything_recorded(20.0, 2.0))
         self.assertFalse(self.model.unlike_anything_recorded(20.0, 15.0))
+
+
+class SolsticeTests(unittest.TestCase):
+    """The year's longest and shortest days, checked against published times."""
+
+    PUBLISHED = {  # UTC
+        (2024, 6): datetime(2024, 6, 20, 20, 51), (2024, 12): datetime(2024, 12, 21, 9, 20),
+        (2025, 6): datetime(2025, 6, 21, 2, 42), (2025, 12): datetime(2025, 12, 21, 15, 3),
+        (2026, 6): datetime(2026, 6, 21, 8, 24), (2026, 12): datetime(2026, 12, 21, 20, 50),
+        (2027, 6): datetime(2027, 6, 21, 14, 11), (2027, 12): datetime(2027, 12, 22, 2, 42),
+    }
+
+    def test_each_solstice_is_within_three_minutes_of_the_published_time(self):
+        for (year, month), when in self.PUBLISHED.items():
+            off = outlook.solstice(year, month) - when.replace(tzinfo=timezone.utc)
+            self.assertLess(abs(off.total_seconds()), 180, (year, month, off))
+
+    def test_south_of_the_equator_the_longest_day_is_in_december(self):
+        nzdt = timezone(timedelta(hours=13))
+        markers = outlook.year_markers(2026, -41.29, nzdt)
+        # 20:50 UTC on 21 December is 9:50am on the 22nd in New Zealand.
+        self.assertEqual(markers[date(2026, 12, 22)], "Longest day")
+        self.assertEqual(markers[date(2026, 6, 21)], "Shortest day")
+
+    def test_north_of_it_they_swap(self):
+        markers = outlook.year_markers(2026, 51.5, timezone.utc)
+        self.assertEqual(markers[date(2026, 6, 21)], "Longest day")
+        self.assertEqual(markers[date(2026, 12, 21)], "Shortest day")
+
+    def test_the_coming_week_marks_the_longest_day_and_carries_the_daylight(self):
+        today = date(2026, 12, 18)
+        rows, weather = [], {}
+        for offset in range(14, 0, -1):
+            day = today - timedelta(days=offset)
+            rows.append(row(day, 4.0, 20.0))
+            weather[day.isoformat()] = sky(25)
+        for offset in range(1, 8):
+            day = today + timedelta(days=offset)
+            weather[day.isoformat()] = dict(sky(25, forecast=True), daylight_s=54000.0 + offset)
+        days = outlook.build(CFG, rows, weather, today)["days"]
+        # Expected from the published time, in this machine's own time zone, as the app does.
+        longest = datetime(2026, 12, 21, 20, 50, tzinfo=timezone.utc).astimezone().date()
+        marked = {d["day"]: d["marker"] for d in days if d["marker"]}
+        self.assertEqual(marked, {longest.isoformat(): "Longest day"})
+        self.assertEqual(days[0]["daylight_s"], 54001.0)
 
 
 class SkyTests(unittest.TestCase):

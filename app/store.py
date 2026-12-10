@@ -83,6 +83,14 @@ def _migrate(conn):
                     raise
     conn.commit()
     conn.executescript(WEATHER_SCHEMA)
+    # Sunrise-to-sunset arrived later; rows stored before it are left NULL.
+    if "daylight_s" not in {row["name"] for row in conn.execute("PRAGMA table_info(weather)")}:
+        try:
+            conn.execute("ALTER TABLE weather ADD COLUMN daylight_s REAL")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc):
+                raise
+        conn.commit()
 
 
 def _connect():
@@ -146,25 +154,27 @@ def latest():
 
 
 def save_weather(days, fetched_at):
-    """Store daily weather rows: [{day, radiation_mj, temp_c, code, forecast}]."""
+    """Store daily weather rows: [{day, radiation_mj, temp_c, code, daylight_s, forecast}]."""
     conn = _connect()
     conn.executemany(
-        "INSERT INTO weather (day, radiation_mj, temp_c, code, forecast, fetched_at) "
-        "VALUES (?, ?, ?, ?, ?, ?) "
+        "INSERT INTO weather (day, radiation_mj, temp_c, code, daylight_s, forecast, fetched_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(day) DO UPDATE SET radiation_mj=excluded.radiation_mj, "
-        "temp_c=excluded.temp_c, code=excluded.code, forecast=excluded.forecast, "
-        "fetched_at=excluded.fetched_at",
-        [(d["day"], d["radiation_mj"], d["temp_c"], d["code"], int(bool(d["forecast"])),
-          int(fetched_at.timestamp())) for d in days])
+        "temp_c=excluded.temp_c, code=excluded.code, daylight_s=excluded.daylight_s, "
+        "forecast=excluded.forecast, fetched_at=excluded.fetched_at",
+        [(d["day"], d["radiation_mj"], d["temp_c"], d["code"], d.get("daylight_s"),
+          int(bool(d["forecast"])), int(fetched_at.timestamp())) for d in days])
     conn.commit()
 
 
 def weather():
     """Every stored day of weather, as {iso day: row}."""
     rows = _connect().execute(
-        "SELECT day, radiation_mj, temp_c, code, forecast, fetched_at FROM weather").fetchall()
+        "SELECT day, radiation_mj, temp_c, code, daylight_s, forecast, fetched_at "
+        "FROM weather").fetchall()
     return {row["day"]: {"radiation_mj": row["radiation_mj"], "temp_c": row["temp_c"],
-                         "code": row["code"], "forecast": bool(row["forecast"]),
+                         "code": row["code"], "daylight_s": row["daylight_s"],
+                         "forecast": bool(row["forecast"]),
                          "fetched_at": datetime.fromtimestamp(row["fetched_at"])}
             for row in rows}
 

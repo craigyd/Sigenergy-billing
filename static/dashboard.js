@@ -629,6 +629,18 @@ function gauge(at, d) {
   return { hi, lo, dot: at(d.net), zero, zeroIn: +zeroIn.toFixed(1) };
 }
 
+function daylightText(seconds) {
+  // Sunrise to sunset, to the minute: "15h 4m".
+  if (seconds === null || seconds === undefined) return "";
+  const minutes = Math.round(seconds / 60);
+  return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+}
+
+// A sun half above the horizon, for the daylight line.
+const DAYLIGHT_ICON = '<svg viewBox="0 0 16 12" aria-hidden="true"><path d="M3 10a5 5 0 0 1 10 0z"/>' +
+  '<line x1="0" y1="10.5" x2="16" y2="10.5"/><line x1="8" y1="0.5" x2="8" y2="2.5"/>' +
+  '<line x1="2.3" y1="3.3" x2="3.7" y2="4.7"/><line x1="13.7" y1="3.3" x2="12.3" y2="4.7"/></svg>';
+
 function outlookView(data) {
   // What the card says and draws, worked out apart from the page so it can be tested.
   const none = (note) => ({ total: "", kind: "", tiles: [], note });
@@ -653,6 +665,8 @@ function outlookView(data) {
     code: d.code,
     range: "Likely " + amount(d.high) + " to " + amount(d.low),
     gauge: gauge(at, d),
+    daylight: daylightText(d.daylight_s),
+    marker: d.marker || "",
   }));
   const notes = ["Usually within " + currency + data.typical_miss.toFixed(2) + " a day."];
   if (data.days.some((d) => d.rough)) notes.push("~ Weather unlike any day recorded yet.");
@@ -670,12 +684,15 @@ function showOutlook(data) {
   $("outlook-note").textContent = view.note;
   const strip = $("forecast");
   strip.innerHTML = view.tiles.map((tile, index) => `
-    <div class="day ${tile.rough ? "rough" : ""}" role="listitem" style="--sun:${tile.share};--i:${index}"
+    <div class="day ${tile.rough ? "rough" : ""} ${tile.marker ? "marked" : ""}" role="listitem" style="--sun:${tile.share};--i:${index}"
          title="${tile.range}"
-         aria-label="${tile.name}, ${tile.sky}, ${tile.temp}, ${tile.amount}">
+         aria-label="${[tile.marker, tile.name, tile.sky, tile.temp,
+                        tile.daylight && tile.daylight + " of daylight", tile.amount].filter(Boolean).join(", ")}">
+      ${tile.marker ? `<span class="day-mark">${tile.marker}</span>` : ""}
       <div class="day-sky">${skyIcon(tile.share, tile.code)}</div>
       <div class="day-when"><span class="day-name">${tile.name}</span>
-        <span class="day-weather">${tile.sky} ${tile.temp}</span></div>
+        <span class="day-weather">${tile.sky} ${tile.temp}</span>
+        ${tile.daylight ? `<span class="day-light" title="Sunrise to sunset">${DAYLIGHT_ICON}${tile.daylight}</span>` : ""}</div>
       <div class="gauge" style="--hi:${tile.gauge.hi}%;--lo:${tile.gauge.lo}%;--dot:${tile.gauge.dot}%;--zero:${tile.gauge.zero}%;--zero-in:${tile.gauge.zeroIn}%">
         <span class="gauge-zero"></span><span class="gauge-range"></span>
         <span class="gauge-dot ${tile.kind}"></span></div>

@@ -15,7 +15,8 @@ from . import billing, config, store
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
-DAILY = "shortwave_radiation_sum,temperature_2m_mean,weather_code"
+# daylight_duration is sunrise to sunset, in seconds.
+DAILY = "shortwave_radiation_sum,temperature_2m_mean,weather_code,daylight_duration"
 # The forecast service also hands back the recent past, up to this many days.
 # Anything older comes from the archive instead.
 PAST_DAYS = 92
@@ -41,6 +42,7 @@ def parse(payload, today):
             "radiation_mj": daily["shortwave_radiation_sum"][index],
             "temp_c": daily["temperature_2m_mean"][index],
             "code": daily["weather_code"][index],
+            "daylight_s": (daily.get("daylight_duration") or [None] * len(daily["time"]))[index],
             "forecast": day >= today.isoformat(),
         })
     return rows

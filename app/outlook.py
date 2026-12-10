@@ -11,9 +11,11 @@ all the others and compared with what really happened, and the typical miss is
 shown beside the outlook.
 """
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from . import billing
+
+J2000 = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
 
 MIN_DAYS = 14          # recorded days with weather before there is any outlook
 NEIGHBOURS = 7
@@ -48,6 +50,49 @@ def sky_word(radiation, clear):
     if share >= 0.45:
         return "Some sun"
     return "Cloudy"
+
+
+# Meeus, Astronomical Algorithms, chapter 27, table 27.C: (A, B degrees, C degrees
+# per Julian century). Lands within two minutes of the published solstice times.
+_SOLSTICE_TERMS = [
+    (485, 324.96, 1934.136), (203, 337.23, 32964.467), (199, 342.08, 20.186),
+    (182, 27.85, 445267.112), (156, 73.14, 45036.886), (136, 171.52, 22518.443),
+    (77, 222.54, 65928.934), (74, 296.72, 3034.906), (70, 243.58, 9037.513),
+    (58, 119.81, 33718.147), (52, 297.17, 150.678), (50, 21.02, 2281.226),
+    (45, 247.54, 29929.562), (44, 325.15, 31555.956), (29, 60.93, 4443.417),
+    (18, 155.12, 67555.328), (17, 288.79, 4562.452), (16, 198.04, 62894.029),
+    (14, 199.76, 31436.921), (12, 95.39, 14577.848), (12, 287.11, 31931.756),
+    (12, 320.81, 34777.259), (9, 227.73, 1222.114), (8, 15.45, 16859.074),
+]
+
+
+def solstice(year, month):
+    """The June (6) or December (12) solstice of `year`, as a UTC datetime."""
+    y = (year - 2000) / 1000
+    if month == 6:
+        jde0 = 2451716.56767 + 365241.62603 * y + 0.00325 * y**2 + 0.00888 * y**3 - 0.00030 * y**4
+    else:
+        jde0 = 2451900.05952 + 365242.74049 * y - 0.06223 * y**2 - 0.00823 * y**3 + 0.00032 * y**4
+    t = (jde0 - 2451545.0) / 36525
+    w = math.radians(35999.373 * t - 2.47)
+    spread = 1 + 0.0334 * math.cos(w) + 0.0007 * math.cos(2 * w)
+    s = sum(a * math.cos(math.radians(b + c * t)) for a, b, c in _SOLSTICE_TERMS)
+    jde = jde0 + 0.00001 * s / spread
+    # Astronomical time runs about 69 seconds ahead of the clock (delta T).
+    return J2000 + timedelta(days=jde - 2451545.0, seconds=-69)
+
+
+def year_markers(year, latitude, tz=None):
+    """{local date: "Longest day" / "Shortest day"} for `year` at `latitude`.
+
+    The solstice dates in local time: south of the equator the longest day is in
+    December, north of it in June.
+    """
+    june = solstice(year, 6).astimezone(tz).date()
+    december = solstice(year, 12).astimezone(tz).date()
+    if latitude < 0:
+        return {december: "Longest day", june: "Shortest day"}
+    return {june: "Longest day", december: "Shortest day"}
 
 
 def has_peak(day, windows):
@@ -205,6 +250,8 @@ def build(cfg, rows, weather, today):
             "low": round(guess["low"], 2),
             "high": round(guess["high"], 2),
             "rough": model.unlike_anything_recorded(seen["radiation_mj"], seen["temp_c"]),
+            "daylight_s": seen.get("daylight_s"),
+            "marker": year_markers(day.year, cfg["location"]["latitude"]).get(day),
         })
     return {
         "state": "ok",

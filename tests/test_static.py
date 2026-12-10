@@ -359,7 +359,8 @@ class OutlookCardTests(unittest.TestCase):
     """What the Next 7 days card says and draws, for each state the server can be in."""
 
     def view(self, data):
-        return _run_script(_dashboard(), ["amount", "gaugeScale", "gauge", "outlookView"],
+        return _run_script(_dashboard(), ["amount", "gaugeScale", "gauge", "daylightText",
+                                          "outlookView"],
                            "outlookView(%s)" % json.dumps(data))
 
     @staticmethod
@@ -393,6 +394,19 @@ class OutlookCardTests(unittest.TestCase):
         self.assertEqual(first["lo"], 100.0)
         self.assertGreater(first["dot"], first["zero"], "credit sits past zero")
         self.assertLess(second["dot"], second["zero"], "cost sits before zero")
+
+    def test_daylight_and_the_longest_day_reach_the_tile(self):
+        first = dict(self.day("2026-12-22", -3.0, -4.0, -2.0), daylight_s=54790.0,
+                     marker="Longest day")
+        second = self.day("2026-12-23", -3.0, -4.0, -2.0)        # stored before daylight
+        tiles = self.view(self.week(first, second))["tiles"]
+        self.assertEqual((tiles[0]["daylight"], tiles[0]["marker"]), ("15h 13m", "Longest day"))
+        self.assertEqual((tiles[1]["daylight"], tiles[1]["marker"]), ("", ""))
+
+    def test_daylight_is_hours_and_minutes_to_the_nearest_minute(self):
+        texts = _run_script(_dashboard(), ["daylightText"],
+                            "[54270.3, 36000, 34529, null].map(daylightText)")
+        self.assertEqual(texts, ["15h 5m", "10h 0m", "9h 35m", ""])
 
     def test_a_range_that_crosses_zero_is_red_for_its_cost_part(self):
         # Could cost up to $1.00 or earn up to $0.50: two thirds of it is cost.

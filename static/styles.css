@@ -330,6 +330,21 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .day-when { margin-top: 4px; display: flex; flex-direction: column; }
 .day-name { font-weight: 600; font-size: 14px; }
 .day-weather { font-size: 12px; color: var(--muted); }
+/* Sunrise to sunset, beside a sun on the horizon. */
+.day-light {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  font-size: 12px; color: #fcd34d; font-variant-numeric: tabular-nums;
+}
+.day-light svg { width: 14px; height: 11px; fill: #fbbf24; stroke: #fbbf24; stroke-width: 1.2; stroke-linecap: round; }
+/* The year's longest or shortest day: a tag on the tile's top edge, so the
+   day's contents stay in line with the others. */
+.day.marked { overflow: visible; border-color: rgba(251, 191, 36, 0.6); box-shadow: inset 0 0 22px rgba(251, 191, 36, 0.12); }
+.day-mark {
+  position: absolute; top: -9px; left: 50%; transform: translateX(-50%); z-index: 1;
+  padding: 2px 9px; border-radius: 999px; white-space: nowrap;
+  font-size: 10px; font-weight: 700; color: #1e293b;
+  background: linear-gradient(90deg, #fde68a, #fbbf24); box-shadow: 0 0 12px rgba(251, 191, 36, 0.6);
+}
 
 /* The likely range for the day's money: cost toward the top, credit toward the
    bottom, as on the chart below, with the estimate as the dot. */
@@ -392,6 +407,8 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .day-sky { grid-area: sky; }
   .day-sky svg { max-width: 52px; }
   .day-when { grid-area: when; margin: 0; }
+  .day-light { justify-content: flex-start; }
+  .day-mark { left: auto; right: 12px; transform: none; }
   .day-amount { grid-area: amount; text-align: right; font-size: 14px; }
   /* Turned on its side: cost to the left, credit to the right. */
   .gauge { grid-area: gauge; width: auto; height: 8px; margin: 4px 0 6px; }

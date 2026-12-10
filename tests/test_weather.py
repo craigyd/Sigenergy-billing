@@ -40,7 +40,8 @@ class FakeOpenMeteo:
         days = [(first + timedelta(days=n)).isoformat() for n in range((last - first).days + 1)]
         return {"daily": {"time": days, "shortwave_radiation_sum": [20.0] * len(days),
                           "temperature_2m_mean": [15.0] * len(days),
-                          "weather_code": [3] * len(days)}}
+                          "weather_code": [3] * len(days),
+                          "daylight_duration": [50000.0] * len(days)}}
 
 
 class WeatherTests(unittest.TestCase):
@@ -76,6 +77,34 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual([r["forecast"] for r in rows], [False, True, True])
         self.assertEqual(rows[0]["radiation_mj"], 25.8)
         self.assertIsNone(rows[2]["radiation_mj"])
+
+    def test_parse_keeps_the_daylight_and_copes_without_it(self):
+        payload = {"daily": {"time": ["2026-12-10"], "shortwave_radiation_sum": [29.0],
+                             "temperature_2m_mean": [16.0], "weather_code": [0],
+                             "daylight_duration": [54270.3]}}
+        self.assertEqual(weather.parse(payload, date(2026, 12, 10))[0]["daylight_s"], 54270.3)
+        del payload["daily"]["daylight_duration"]
+        self.assertIsNone(weather.parse(payload, date(2026, 12, 10))[0]["daylight_s"])
+
+    def test_the_daylight_is_stored_and_read_back(self):
+        store.save_weather([{"day": "2026-12-22", "radiation_mj": 30.0, "temp_c": 17.0,
+                             "code": 0, "daylight_s": 54790.0, "forecast": True}], NOW)
+        self.assertEqual(store.weather()["2026-12-22"]["daylight_s"], 54790.0)
+
+    def test_weather_stored_before_daylight_arrived_still_reads(self):
+        self._close()
+        os.remove(store.DB_PATH)
+        import sqlite3
+        conn = sqlite3.connect(store.DB_PATH)
+        conn.execute("CREATE TABLE weather (day TEXT PRIMARY KEY, radiation_mj REAL, "
+                     "temp_c REAL, code INTEGER, forecast INTEGER NOT NULL, "
+                     "fetched_at INTEGER NOT NULL)")
+        conn.execute("INSERT INTO weather VALUES ('2026-11-01', 20.0, 15.0, 3, 0, 1790000000)")
+        conn.commit()
+        conn.close()
+        store.init()
+        self.assertIsNone(store.weather()["2026-11-01"]["daylight_s"])
+        self.assertEqual(store.weather()["2026-11-01"]["radiation_mj"], 20.0)
 
     def test_the_past_and_the_coming_week_are_stored(self):
         self.assertTrue(self.updater.refresh(NOW))
