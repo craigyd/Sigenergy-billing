@@ -85,6 +85,43 @@ def read_power(cfg):
     return round(value, 4)
 
 
+def read_live(cfg):
+    """What is flowing right now, for the gauges, in one connection.
+
+    {grid_kw, solar_kw, battery_kw, soc_pct, rated_kw}: grid positive when
+    drawing from it, battery positive when charging, whichever way round the
+    inverter reports them. A register that is not set, or will not read, is
+    None; only failing to reach the inverter at all raises.
+    """
+    inverter = cfg["inverter"]
+    registers = inverter["registers"]
+    client = ModbusTcpClient(inverter["host"], port=inverter["port"], timeout=3, retries=1)
+    found = {}
+    try:
+        if not client.connect():
+            raise MeterError("Cannot reach the inverter at %s:%d."
+                             % (inverter["host"], inverter["port"]))
+        for key, name in (("grid_kw", "grid_power_kw"), ("solar_kw", "solar_kw"),
+                          ("battery_kw", "battery_kw"), ("soc_pct", "battery_soc_pct"),
+                          ("rated_kw", "rated_kw")):
+            spec = registers.get(name)
+            if spec is None:
+                found[key] = None
+                continue
+            try:
+                found[key] = _read_one(client, spec, inverter["device_id"], name)
+            except MeterError:
+                found[key] = None
+    finally:
+        client.close()
+    flips = (("grid_kw", "grid_power_kw", "import_is_positive"),
+             ("battery_kw", "battery_kw", "charge_is_positive"))
+    for key, name, flag in flips:
+        if found[key] is not None and not registers[name].get(flag, True):
+            found[key] = -found[key]
+    return {key: None if value is None else round(value, 3) for key, value in found.items()}
+
+
 def read_extras(cfg, names):
     """The optional counters in `names` that are set, as {name: kWh or None}.
 

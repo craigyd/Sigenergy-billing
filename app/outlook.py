@@ -253,9 +253,18 @@ def build(cfg, rows, weather, today):
             "daylight_s": seen.get("daylight_s"),
             "marker": year_markers(day.year, cfg["location"]["latitude"]).get(day),
         })
+    # Today as a whole day, for the Today tile: once a day starts it drops off
+    # the week above, but its forecast is still the best guess at how it ends.
+    seen = weather.get(today.isoformat())
+    expected = None
+    if seen and seen["radiation_mj"] is not None and seen["temp_c"] is not None:
+        guess = model.predict(today, seen["radiation_mj"], seen["temp_c"])
+        expected = {"day": today.isoformat(), "net": round(guess["net"], 2),
+                    "low": round(guess["low"], 2), "high": round(guess["high"], 2)}
     return {
         "state": "ok",
         "days": out,
+        "today": expected,
         "net": round(sum(d["net"] for d in out), 2),
         "typical_miss": round(miss, 2),
         "average_day_miss": round(guess_miss, 2),

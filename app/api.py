@@ -2,6 +2,8 @@
 import os
 import re
 import sqlite3
+import threading
+import time
 from datetime import date, datetime, timedelta
 
 from flask import Blueprint, jsonify, request
@@ -259,6 +261,44 @@ def history():
         "cycles": [dict(_rounded(summary), start=start.isoformat(), end=end.isoformat())
                    for (start, end), summary in zip(cycles, summaries)],
         "all_time": _rounded(_combine(summaries)),
+    })
+
+
+# The gauges' last reading, shared by every open panel. Inverters accept only a
+# few connections at once, and the sampler needs one of them.
+LIVE_SECONDS = 4
+_live_lock = threading.Lock()
+_live_last = {"at": 0.0, "reading": None, "error": None}
+
+
+def _live_reading(cfg, now=None):
+    """A reading at most LIVE_SECONDS old, or the last one while a scan has the inverter."""
+    now = time.time() if now is None else now
+    with _live_lock:
+        fresh = now - _live_last["at"] < LIVE_SECONDS
+        if not fresh and not sampler.status()["paused"]:
+            try:
+                _live_last["reading"] = meter.read_live(cfg)
+                _live_last["error"] = None
+            except Exception as exc:
+                _live_last["error"] = str(exc)
+            _live_last["at"] = now
+        return dict(_live_last)
+
+
+@api.get("/power")
+def power():
+    """What is flowing right now: solar, battery, grid, and the battery's charge."""
+    try:
+        cfg = config.load()
+    except config.ConfigError as exc:
+        return _fail(str(exc), 409)
+    live = _live_reading(cfg)
+    return jsonify({
+        "ok": live["error"] is None and live["reading"] is not None,
+        "reading": live["reading"],
+        "error": live["error"],
+        "at": datetime.fromtimestamp(live["at"]).isoformat(timespec="seconds") if live["at"] else None,
     })
 
 

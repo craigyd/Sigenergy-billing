@@ -339,6 +339,7 @@ async function refreshLive() {
         ? data.today.import_kwh.toFixed(1) + " kWh in, " + data.today.export_kwh.toFixed(1) + " out"
         : "";
     }
+    showExpected();
 
     const reading = data.reading;
     if (reading.import_total_kwh === null) {
@@ -707,14 +708,34 @@ function showOutlook(data) {
   }
 }
 
+function expectedText(data, today) {
+  // The whole-day estimate for today, under what today has come to so far.
+  // Only for the day it was made for: past midnight it belongs to yesterday.
+  const guess = data && data.state === "ok" ? data.today : null;
+  if (!guess || guess.day !== today) return "";
+  return "Expected " + amount(guess.net);
+}
+
 async function refreshOutlook() {
+  let data = null;
   try {
-    const data = await getJson("/api/outlook");
+    data = await getJson("/api/outlook");
     currency = data.currency_symbol || currency;
-    showOutlook(data);
   } catch (err) {
-    showOutlook(null);
+    data = null;
   }
+  showOutlook(data);
+  lastOutlook = data;
+  showExpected();
+}
+
+let lastOutlook = null;
+
+function showExpected() {
+  const now = new Date();
+  const today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" +
+    String(now.getDate()).padStart(2, "0");
+  $("today-expected").textContent = expectedText(lastOutlook, today);
 }
 
 /* --- history: every cycle, and the running total --- */
@@ -821,7 +842,178 @@ async function refreshDaily() {
   }
 }
 
+/* --- Live: gauges for what is flowing right now --- */
+
+const GAUGES = [
+  { key: "solar", label: "Solar", colour: "#fbbf24" },
+  { key: "toBattery", label: "To battery", colour: "#38bdf8" },
+  { key: "toGrid", label: "To grid", colour: "#10b981" },
+  { key: "fromGrid", label: "From grid", colour: "#f43f5e" },
+  { key: "home", label: "Home", colour: "#a78bfa" },
+];
+const SWEEP = 120;          // degrees either side of straight up
+
+function dialScale(ratedKw) {
+  // Full scale: the inverter's rating rounded up to a whole tick, so every
+  // gauge shares one scale and can be compared at a glance.
+  const rated = ratedKw > 0 ? ratedKw : 10;
+  const step = rated <= 6 ? 1 : rated <= 14 ? 2 : 5;
+  return { max: Math.ceil(rated / step - 1e-9) * step, step };
+}
+
+function flows(reading) {
+  // The four things the gauges show, from the inverter's signed readings:
+  // grid positive when drawing, battery positive when charging.
+  const part = (value, sign) => (value === null || value === undefined ? null
+    : Math.max(0, sign * value));
+  // What the house uses is whatever is left over: everything coming in (solar,
+  // the grid, the battery) less everything going out. Only when all three are known.
+  const known = [reading.solar_kw, reading.grid_kw, reading.battery_kw]
+    .every((value) => value !== null && value !== undefined);
+  return {
+    home: known ? Math.max(0, reading.solar_kw + reading.grid_kw - reading.battery_kw) : null,
+    solar: part(reading.solar_kw, 1),
+    toBattery: part(reading.battery_kw, 1),
+    fromBattery: part(reading.battery_kw, -1),
+    toGrid: part(reading.grid_kw, -1),
+    fromGrid: part(reading.grid_kw, 1),
+  };
+}
+
+function needleAngle(value, max) {
+  // -120 degrees at zero, +120 at full scale; pinned at the ends.
+  if (value === null || value === undefined) return -SWEEP;
+  return -SWEEP + (2 * SWEEP * Math.min(Math.max(value / max, 0), 1));
+}
+
+function kwText(value) {
+  return value === null || value === undefined ? "--" : value.toFixed(2) + " kW";
+}
+
+function socView(pct, batteryKw) {
+  if (pct === null || pct === undefined) return { text: "--", width: 0, level: "", state: "" };
+  const width = Math.min(Math.max(pct, 0), 100);
+  let state = "Idle";
+  if (batteryKw > 0.05) state = "Charging";
+  if (batteryKw < -0.05) state = "Discharging";
+  return { text: Math.round(width) + "%", width,
+           level: width < 20 ? "low" : width < 50 ? "mid" : "high", state };
+}
+
+function arcPoint(angle, radius) {
+  const rad = (angle * Math.PI) / 180;
+  return [100 + radius * Math.sin(rad), 100 - radius * Math.cos(rad)];
+}
+
+function gaugeHtml(gauge, scale) {
+  // A dial drawn once; each reading only turns the needle and fills the arc.
+  const [x0, y0] = arcPoint(-SWEEP, 80);
+  const [x1, y1] = arcPoint(SWEEP, 80);
+  const arc = `M${x0.toFixed(1)},${y0.toFixed(1)} A80,80 0 1 1 ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  const ticks = [];
+  for (let kw = 0; kw <= scale.max; kw += scale.step) {
+    const angle = needleAngle(kw, scale.max);
+    const [ax, ay] = arcPoint(angle, 70);
+    const [bx, by] = arcPoint(angle, 62);
+    const [tx, ty] = arcPoint(angle, 50);
+    ticks.push(`<line class="g-tick" x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}"/>`);
+    ticks.push(`<text class="g-num" x="${tx.toFixed(1)}" y="${(ty + 4).toFixed(1)}">${kw}</text>`);
+  }
+  return `<figure class="gauge-dial" id="dial-${gauge.key}" style="--accent:${gauge.colour}">
+    <svg viewBox="0 0 200 150" aria-hidden="true">
+      <path class="g-track" d="${arc}"/>
+      <path class="g-fill" d="${arc}" pathLength="100" stroke-dasharray="0 100"/>
+      ${ticks.join("")}
+      <g class="g-needle" style="transform: rotate(${-SWEEP}deg)">
+        <line x1="100" y1="104" x2="100" y2="34"/>
+      </g>
+      <circle class="g-hub" cx="100" cy="100" r="7"/>
+    </svg>
+    <figcaption><span class="g-value">--</span><span class="g-label">${gauge.label}</span>
+      <span class="g-note"></span></figcaption>
+  </figure>`;
+}
+
+let liveTimer = null;
+let liveScaleMax = null;
+let liveOpener = null;
+
+function showLiveReading(data) {
+  const reading = (data && data.reading) || {};
+  const scale = dialScale(reading.rated_kw);
+  if (scale.max !== liveScaleMax) {
+    $("gauges").innerHTML = GAUGES.map((g) => gaugeHtml(g, scale)).join("");
+    liveScaleMax = scale.max;
+  }
+  const now = flows(reading);
+  GAUGES.forEach((g) => {
+    const dial = $("dial-" + g.key);
+    const value = now[g.key];
+    dial.querySelector(".g-needle").style.transform = `rotate(${needleAngle(value, scale.max)}deg)`;
+    const share = value === null ? 0 : Math.min(value / scale.max, 1) * 100;
+    dial.querySelector(".g-fill").setAttribute("stroke-dasharray", share.toFixed(1) + " 100");
+    dial.querySelector(".g-value").textContent = kwText(value);
+    dial.classList.toggle("unset", value === null);
+    dial.setAttribute("aria-label", g.label + " " + kwText(value));
+  });
+  // The battery dial shows charging; when it is supplying instead, say so under it.
+  $("dial-toBattery").querySelector(".g-note").textContent =
+    now.fromBattery > 0.05 ? "Supplying " + kwText(now.fromBattery) : "";
+
+  const soc = socView(reading.soc_pct, reading.battery_kw);
+  $("soc-value").textContent = soc.text;
+  $("soc-fill").style.width = soc.width + "%";
+  $("soc-fill").className = "soc-fill " + soc.level;
+  $("soc-state").textContent = soc.state;
+
+  const missing = [["solar_kw", "Solar power"], ["battery_kw", "Battery power"],
+                   ["soc_pct", "Battery charge"], ["grid_kw", "Grid power"]]
+    .filter(([key]) => data && data.reading && data.reading[key] === null).map(([, name]) => name);
+  let note = "";
+  if (!data || !data.ok) note = "Cannot read the inverter.";
+  else if (missing.length) note = "Not set in Settings: " + missing.join(", ") + ".";
+  $("live-note").textContent = note;
+  $("live-panel").classList.toggle("stale", !data || !data.ok);
+}
+
+async function refreshPower() {
+  try {
+    showLiveReading(await getJson("/api/power"));
+  } catch (err) {
+    showLiveReading(null);
+  }
+}
+
+function openLive() {
+  liveOpener = document.activeElement;
+  $("live-panel").classList.add("open");
+  $("live-backdrop").classList.add("open");
+  $("live-open").setAttribute("aria-expanded", "true");
+  $("live-close").focus();
+  refreshPower();
+  liveTimer = setInterval(refreshPower, 5000);
+}
+
+function closeLive() {
+  $("live-panel").classList.remove("open");
+  $("live-backdrop").classList.remove("open");
+  $("live-open").setAttribute("aria-expanded", "false");
+  clearInterval(liveTimer);
+  liveTimer = null;
+  if (liveOpener && liveOpener.focus) liveOpener.focus();
+}
+
+function wireLive() {
+  $("live-open").addEventListener("click", () => (liveTimer ? closeLive() : openLive()));
+  $("live-close").addEventListener("click", closeLive);
+  $("live-backdrop").addEventListener("click", closeLive);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && liveTimer) closeLive();
+  });
+}
+
 async function start() {
+  wireLive();
   $("cycle-select").addEventListener("change", refreshDaily);
   $("chart-mode").addEventListener("change", () => {
     if (lastImplausibleDays > 0) return;

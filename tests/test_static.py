@@ -566,6 +566,73 @@ class BillPanelTests(unittest.TestCase):
         self.assertEqual((model["importPct"], model["exportPct"], model["surplus"]), (0, 0, None))
 
 
+@unittest.skipIf(_node() is None, "node is not installed")
+class LiveGaugeTests(unittest.TestCase):
+    """The slide-out dials: their scale, what each one shows, and the charge bar."""
+
+    def run_js(self, functions, call):
+        body = _dashboard()
+        # The dial's sweep, taken from the page itself rather than repeated here.
+        sweep = body[body.index("const SWEEP"):body.index(";", body.index("const SWEEP")) + 1]
+        return _run_script(body, functions, call, pre=[sweep])
+
+    def test_one_scale_from_the_inverter_rating(self):
+        scales = self.run_js(["dialScale"], "[8.8, 5, 6, 20, null, 0].map(dialScale)")
+        self.assertEqual([(s["max"], s["step"]) for s in scales],
+                         [(10, 2), (5, 1), (6, 1), (20, 5), (10, 2), (10, 2)])
+
+    def test_the_four_flows_from_the_signed_readings(self):
+        # Exporting 2.5 kW while the battery supplies 1.2 kW and the panels make 3.
+        got = self.run_js(["flows"], "flows({grid_kw: -2.5, battery_kw: -1.2, solar_kw: 3})")
+        # The house gets what is left: 3 from the sun + 1.2 from the battery - 2.5 exported.
+        self.assertAlmostEqual(got.pop("home"), 1.7)
+        self.assertEqual(got, {"solar": 3, "toBattery": 0, "fromBattery": 1.2,
+                               "toGrid": 2.5, "fromGrid": 0})
+        drawing = self.run_js(["flows"], "flows({grid_kw: 0.4, battery_kw: 0.8, solar_kw: null})")
+        self.assertEqual((drawing["fromGrid"], drawing["toGrid"], drawing["toBattery"],
+                          drawing["solar"], drawing["home"]), (0.4, 0, 0.8, None, None))
+        night = self.run_js(["flows"], "flows({grid_kw: 0.3, battery_kw: -0.5, solar_kw: 0})")
+        self.assertAlmostEqual(night["home"], 0.8)
+
+    def test_the_needle_sweeps_from_zero_to_full_scale_and_stays_on_the_dial(self):
+        angles = self.run_js(["needleAngle"],
+                             "[[0, 10], [5, 10], [10, 10], [14, 10], [-2, 10], [null, 10]]"
+                             ".map(([v, m]) => needleAngle(v, m))")
+        self.assertEqual(angles, [-120, 0, 120, 120, -120, -120])
+
+    def test_the_charge_bar(self):
+        views = self.run_js(["socView"], "[[15.1, 0.8], [55, -0.4], [30, 0.01], [null, 1]]"
+                                         ".map(([p, b]) => socView(p, b))")
+        self.assertEqual([(v["text"], v["level"], v["state"]) for v in views],
+                         [("15%", "low", "Charging"), ("55%", "high", "Discharging"),
+                          ("30%", "mid", "Idle"), ("--", "", "")])
+        self.assertEqual(views[0]["width"], 15.1)
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class ExpectedTodayTests(unittest.TestCase):
+    """The Today tile's whole-day estimate."""
+
+    def text(self, data, today="2026-12-12"):
+        return _run_script(_dashboard(), ["amount", "expectedText"],
+                           "expectedText(%s, %s)" % (json.dumps(data), json.dumps(today)))
+
+    def test_todays_estimate(self):
+        data = {"state": "ok", "today": {"day": "2026-12-12", "net": -3.85}}
+        self.assertEqual(self.text(data), "Expected $3.85 credit")
+        self.assertEqual(self.text(dict(data, today={"day": "2026-12-12", "net": 0.4})),
+                         "Expected $0.40")
+
+    def test_nothing_once_the_estimate_is_for_another_day(self):
+        data = {"state": "ok", "today": {"day": "2026-12-11", "net": -3.85}}
+        self.assertEqual(self.text(data), "")
+
+    def test_nothing_without_an_outlook(self):
+        self.assertEqual(self.text(None), "")
+        self.assertEqual(self.text({"state": "learning"}), "")
+        self.assertEqual(self.text({"state": "ok", "today": None}), "")
+
+
 class PageWiringTests(unittest.TestCase):
     """Every element the scripts reach for has to exist on the page.
 

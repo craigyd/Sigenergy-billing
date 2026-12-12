@@ -9,13 +9,30 @@ const REGISTERS = [
   { key: "grid_export_kwh", mode: "counters", unit: "kWh",
     label: "Grid export total (kWh sent to the grid)" },
   { key: "grid_power_kw", mode: "power", unit: "kW", signedOnly: true,
-    label: "Grid power (what is flowing right now)" },
-  // Optional, shown in either mode: recorded for the outlook, never billed.
-  // Leave the address empty to not record one.
+    label: "Grid power (what is flowing right now)",
+    direction: { id: "import-positive", flag: "import_is_positive",
+                 yes: "Positive = drawing from the grid", no: "Positive = sending to the grid",
+                 hint: "Test it while the sun is out: if the reading is negative and you are " +
+                       "exporting, the first option is right." } },
+  // Optional, shown in either mode. Leave the address empty to not read one.
+  // The counters are recorded for the outlook, never billed; the rest drive the
+  // live gauges.
   { key: "solar_kwh", mode: "extra", unit: "kWh", label: "Solar generated" },
   { key: "house_kwh", mode: "extra", unit: "kWh", label: "House used" },
   { key: "battery_in_kwh", mode: "extra", unit: "kWh", label: "Battery charged" },
   { key: "battery_out_kwh", mode: "extra", unit: "kWh", label: "Battery discharged" },
+  { key: "solar_kw", mode: "extra", unit: "kW", label: "Solar power",
+    defaults: { words: 2, scale: 0.001, signed: true } },
+  { key: "battery_kw", mode: "extra", unit: "kW", label: "Battery power",
+    defaults: { words: 2, scale: 0.001, signed: true },
+    direction: { id: "charge-positive", flag: "charge_is_positive",
+                 yes: "Positive = charging", no: "Positive = discharging",
+                 hint: "Test it while the battery is charging: if the reading is positive, " +
+                       "the first option is right." } },
+  { key: "battery_soc_pct", mode: "extra", unit: "%", label: "Battery charge",
+    defaults: { words: 1, scale: 0.1, signed: false } },
+  { key: "rated_kw", mode: "extra", unit: "kW", label: "Inverter rating",
+    defaults: { words: 2, scale: 0.001, signed: false } },
 ];
 const EXTRA_KEYS = REGISTERS.filter((r) => r.mode === "extra").map((r) => r.key);
 
@@ -65,18 +82,19 @@ function post(url, payload) {
 /* --- register sub-forms --- */
 
 function registerFormHtml(spec) {
-  const scaleHint = spec.unit === "kW"
-    ? "0.001 if the inverter reports watts, 0.01 if it reports tens of watts."
-    : "0.01 if the inverter reports hundredths of a kWh.";
-  const direction = spec.key !== "grid_power_kw" ? "" : `
+  const scaleHint = {
+    kW: "0.001 if the inverter reports watts, 0.01 if it reports tens of watts.",
+    "%": "0.1 if the inverter reports tenths of a percent.",
+  }[spec.unit] || "0.01 if the inverter reports hundredths of a kWh.";
+  const way = spec.direction;
+  const direction = !way ? "" : `
         <div class="field">
-          <label for="${spec.key}-import-positive">Which direction is positive?</label>
-          <select id="${spec.key}-import-positive">
-            <option value="true">Positive = drawing from the grid</option>
-            <option value="false">Positive = sending to the grid</option>
+          <label for="${spec.key}-${way.id}">Which direction is positive?</label>
+          <select id="${spec.key}-${way.id}">
+            <option value="true">${way.yes}</option>
+            <option value="false">${way.no}</option>
           </select>
-          <p class="hint">Test it while the sun is out: if the reading is negative and
-            you are exporting, the first option is right.</p>
+          <p class="hint">${way.hint}</p>
         </div>`;
   return `
     <div class="card register-form" data-mode="${spec.mode}"
@@ -139,8 +157,9 @@ function readRegisterForm(key) {
     signed: $(key + "-signed").value === "true",
     function: $(key + "-function").value,
   };
-  if ($(key + "-import-positive")) {
-    spec.import_is_positive = $(key + "-import-positive").value === "true";
+  const way = (REGISTERS.find((r) => r.key === key) || {}).direction;
+  if (way && $(key + "-" + way.id)) {
+    spec[way.flag] = $(key + "-" + way.id).value === "true";
   }
   return spec;
 }
@@ -150,9 +169,12 @@ function fillRegisterForm(key, spec) {
   // and an optional counter may not be set at all.
   if (!spec) {
     if (EXTRA_KEYS.includes(key)) {
+      const blank = (REGISTERS.find((r) => r.key === key) || {}).defaults
+        || { words: 4, scale: 0.01, signed: false };
       $(key + "-address").value = "";
-      $(key + "-words").value = "4";
-      $(key + "-scale").value = 0.01;
+      $(key + "-words").value = String(blank.words);
+      $(key + "-scale").value = blank.scale;
+      $(key + "-signed").value = String(blank.signed);
     }
     return;
   }
@@ -161,8 +183,9 @@ function fillRegisterForm(key, spec) {
   $(key + "-scale").value = spec.scale;
   $(key + "-signed").value = String(!!spec.signed);
   $(key + "-function").value = spec.function || "holding";
-  if ($(key + "-import-positive")) {
-    $(key + "-import-positive").value = String(spec.import_is_positive !== false);
+  const way = (REGISTERS.find((r) => r.key === key) || {}).direction;
+  if (way && $(key + "-" + way.id)) {
+    $(key + "-" + way.id).value = String(spec[way.flag] !== false);
   }
 }
 
@@ -178,6 +201,10 @@ async function testRegister(key) {
     }
     const unit = (REGISTERS.find((r) => r.key === key) || {}).unit || "";
     let text = "Reads " + result.value + " " + unit + " (raw " + result.raw + ")";
+    if (key === "battery_kw" && result.value !== 0) {
+      const charging = ($(key + "-charge-positive").value === "true") === result.value > 0;
+      text += charging ? " - reads as charging." : " - reads as discharging.";
+    }
     if (key === "grid_power_kw") {
       // The sign is the thing most likely to be set the wrong way round, so say
       // what the reading means rather than leaving it to be worked out.

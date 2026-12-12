@@ -215,10 +215,13 @@ class SettingsPageSaveTests(unittest.TestCase):
                   "max-kw": 30, "poll-seconds": 5, "latitude": "", "longitude": ""}
         for key, address in (("grid_import_kwh", 30216), ("grid_export_kwh", 30220),
                              ("grid_power_kw", 30005), ("solar_kwh", ""), ("house_kwh", ""),
-                             ("battery_in_kwh", ""), ("battery_out_kwh", "")):
+                             ("battery_in_kwh", ""), ("battery_out_kwh", ""),
+                             ("solar_kw", ""), ("battery_kw", ""), ("battery_soc_pct", ""),
+                             ("rated_kw", "")):
             fields.update({key + "-address": address, key + "-words": 4, key + "-scale": 0.01,
                            key + "-signed": "false", key + "-function": "holding"})
         fields["grid_power_kw-import-positive"] = "true"
+        fields["battery_kw-charge-positive"] = "true"
         fields.update(extra)
         return fields
 
@@ -230,6 +233,20 @@ class SettingsPageSaveTests(unittest.TestCase):
         self.assertEqual(saved["inverter"]["registers"]["house_kwh"]["address"], 30228)
         self.assertNotIn("battery_in_kwh", saved["inverter"]["registers"])
         self.assertEqual(saved["location"], {"latitude": -41.29, "longitude": 174.78})
+
+    def test_the_live_registers_and_battery_direction_the_page_sends_are_kept(self):
+        sent = self.collect(self.form(**{
+            "battery_kw-address": 30037, "battery_kw-words": 2, "battery_kw-scale": 0.001,
+            "battery_kw-signed": "true", "battery_kw-charge-positive": "false",
+            "battery_soc_pct-address": 30014, "battery_soc_pct-words": 1,
+            "battery_soc_pct-scale": 0.1}))
+        registers = config.validate(sent)["inverter"]["registers"]
+        self.assertEqual(registers["battery_kw"]["address"], 30037)
+        self.assertFalse(registers["battery_kw"]["charge_is_positive"])
+        self.assertEqual((registers["battery_soc_pct"]["words"], registers["battery_soc_pct"]["scale"]),
+                         (1, 0.1))
+        self.assertTrue(registers["grid_power_kw"]["import_is_positive"])
+        self.assertNotIn("solar_kw", registers)
 
     def test_empty_location_boxes_mean_no_location(self):
         self.assertIsNone(config.validate(self.collect(self.form()))["location"])

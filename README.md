@@ -15,6 +15,9 @@ the weather outlook - and only if you fill it in.
   <img src="docs/screenshot-desktop.png" alt="The dashboard on a computer: the total owing so far, the estimated monthly bill, and a bar per day of cost and credit" width="620">
   <img src="docs/screenshot-phone.png" alt="The same dashboard on a phone" width="200">
 </p>
+<p>
+  <img src="docs/screenshot-live.png" alt="The Live panel: needle dials for solar, to battery, to grid, from grid and the house, and a bar for the battery's charge" width="620">
+</p>
 
 > **Shared as-is.** This was written for one house and is shared in case it helps
 > yours. There is no support, no warranty, and no promise it is right for your
@@ -38,6 +41,15 @@ multiply by **0.01** for kWh:
 
 Grid power right now is **30005**: signed 32-bit, watts (multiply by 0.001 for kW),
 positive when drawing from the grid.
+
+The Live panel reads four more, each checked against the counters above:
+
+| Register | What it reads now | Words | Multiply by |
+|---|---|---|---|
+| 30035 | solar power, kW | 2, signed | 0.001 |
+| 30037 | battery power, kW, positive when charging | 2, signed | 0.001 |
+| 30014 | battery charge, % | 1 | 0.1 |
+| 30010 | inverter rating, kW (sets the dials' range) | 2 | 0.001 |
 
 The bill comes from the two grid counters. The other four are recorded too, if set,
 for the outlook to learn from - nothing is billed from them.
@@ -290,6 +302,17 @@ then deletes anything. If the copy does not hold every reading, nothing is delet
 Nothing removes those backups for you — delete them by hand when you no longer want
 them.
 
+## Live panel
+
+**Live**, next to Settings, slides out a dial for each flow right now: solar, into the
+battery, out to the grid, in from the grid, and the house. The house has no register
+of its own, so it is worked out: solar + from grid + from battery, less what goes to
+the grid and the battery. Under them is a bar for the battery's charge.
+
+It reads every 5 seconds while open and not at all when closed. Several open browsers
+share one reading, so the inverter is not asked more than once every 4 seconds. A
+register left blank in Settings shows as "Not set" rather than a zero.
+
 ## Next 7 days
 
 What each of the coming week's days is likely to cost or earn, from its weather
@@ -302,6 +325,9 @@ it, *Usually within* is measured, not claimed: each recorded day is predicted fr
 the others and compared with what really happened. A **~** marks a day whose weather
 is unlike any recorded yet - the first winter, after a spring of readings - and is a
 rough guess.
+
+Today's own estimate moves to the Today tile, as *Expected*, under what the day has
+come to so far.
 
 Weather is from [Open-Meteo](https://open-meteo.com), free for non-commercial use, and
 fetched every three hours.

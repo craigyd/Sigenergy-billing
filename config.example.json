@@ -34,7 +34,11 @@
       "solar_kwh": { "address": 30236, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
       "house_kwh": { "address": 30228, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
       "battery_in_kwh": { "address": 30200, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
-      "battery_out_kwh": { "address": 30204, "words": 4, "scale": 0.01, "signed": false, "function": "holding" }
+      "battery_out_kwh": { "address": 30204, "words": 4, "scale": 0.01, "signed": false, "function": "holding" },
+      "solar_kw": { "address": 30035, "words": 2, "scale": 0.001, "signed": true, "function": "holding" },
+      "battery_kw": { "address": 30037, "words": 2, "scale": 0.001, "signed": true, "function": "holding", "charge_is_positive": true },
+      "battery_soc_pct": { "address": 30014, "words": 1, "scale": 0.1, "signed": false, "function": "holding" },
+      "rated_kw": { "address": 30010, "words": 2, "scale": 0.001, "signed": false, "function": "holding" }
     },
     "learn_counters": {
       "enabled": false,

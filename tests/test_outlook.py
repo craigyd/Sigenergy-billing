@@ -81,6 +81,22 @@ class PricingTests(unittest.TestCase):
         self.assertAlmostEqual(result["net"], 5 * -2.20 + 2 * -1.80)
 
 
+class TodayTests(unittest.TestCase):
+    """Today as a whole day, for the Today tile, once it has dropped off the week."""
+
+    def test_today_is_estimated_from_its_forecast(self):
+        # TODAY is a Saturday: all off-peak. In 4 x 0.30 = 1.20; out 20 x 0.20 = 4.00.
+        rows, weather = steady_history()
+        weather[TODAY.isoformat()] = sky(20.0, forecast=True)
+        result = outlook.build(CFG, rows, weather, TODAY)
+        self.assertEqual(result["today"]["day"], TODAY.isoformat())
+        self.assertAlmostEqual(result["today"]["net"], 1.20 - 4.00 + 1.00)
+
+    def test_no_forecast_for_today_means_no_estimate(self):
+        rows, weather = steady_history()
+        self.assertIsNone(outlook.build(CFG, rows, weather, TODAY)["today"])
+
+
 class RateChangeTests(unittest.TestCase):
     """A coming day is priced at the rates in force on it."""
 

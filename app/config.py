@@ -26,6 +26,9 @@ READING_MODES = ["counters", "power"]
 # Optional lifetime kWh counters recorded alongside the grid ones. Nothing is
 # billed from them; they are kept for the solar outlook to learn from later.
 EXTRA_COUNTERS = ["solar_kwh", "house_kwh", "battery_in_kwh", "battery_out_kwh"]
+# Optional live readings for the gauges: solar and battery power in kW, the
+# battery's charge in percent, and the inverter's rating for the gauges' scale.
+LIVE_REGISTERS = ["solar_kw", "battery_kw", "battery_soc_pct", "rated_kw"]
 
 _lock = RLock()
 _cached = None
@@ -365,10 +368,14 @@ def _validate_registers(inverter, raw_registers):
         kept["grid_power_kw"] = power
 
     # The extras are optional: left out, or left at address 0, they are not read.
-    for name in EXTRA_COUNTERS:
+    for name in EXTRA_COUNTERS + LIVE_REGISTERS:
         spec = raw_registers.get(name)
         if spec and spec.get("address"):
             kept[name] = _register(spec, "inverter.registers." + name)
+    if "battery_kw" in kept:
+        # Like grid power, vendors disagree on which way is positive.
+        kept["battery_kw"]["charge_is_positive"] = bool(
+            raw_registers["battery_kw"].get("charge_is_positive", True))
 
     if ("grid_import_kwh" in kept and "grid_export_kwh" in kept
             and kept["grid_import_kwh"]["address"] == kept["grid_export_kwh"]["address"]):

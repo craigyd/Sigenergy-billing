@@ -14,7 +14,13 @@
     <div class="controls">
       <span class="live" id="live-status"></span>
       <span class="badge" id="status-badge">Connecting...</span>
-      <a href="/settings"><button type="button">Settings</button></a>
+      <span class="header-actions">
+        <button type="button" class="live-open" id="live-open" aria-controls="live-panel" aria-expanded="false">
+          <svg viewBox="0 0 20 14" aria-hidden="true"><path d="M2 12a8 8 0 0 1 16 0"/><line x1="10" y1="12" x2="14" y2="6"/></svg>
+          Live
+        </button>
+        <a href="/settings"><button type="button">Settings</button></a>
+      </span>
     </div>
   </header>
 
@@ -66,6 +72,7 @@
         <div class="today-label">Today</div>
         <div class="today-net" id="today-net">--</div>
         <div class="today-flow" id="today-detail">--</div>
+        <div class="today-expected" id="today-expected"></div>
       </div>
     </div>
 
@@ -147,6 +154,22 @@
   </section>
 
 </div>
+
+<!-- Live: what is flowing right now, slid in from the right. -->
+<div class="drawer-backdrop" id="live-backdrop"></div>
+<aside class="drawer" id="live-panel" role="dialog" aria-modal="true" aria-labelledby="live-title">
+  <div class="drawer-head">
+    <h2 id="live-title">Right now</h2>
+    <button type="button" class="drawer-close" id="live-close" aria-label="Close">&times;</button>
+  </div>
+  <div class="gauges" id="gauges"></div>
+  <div class="soc">
+    <div class="soc-head"><span>Battery charge</span><span class="soc-value" id="soc-value">--</span></div>
+    <div class="soc-track"><span class="soc-fill" id="soc-fill"></span></div>
+    <div class="soc-state" id="soc-state"></div>
+  </div>
+  <p class="hint" id="live-note"></p>
+</aside>
 
 <script src="/static/vendor/chart.umd.min.js"></script>
 <script src="/static/dashboard.js"></script>
