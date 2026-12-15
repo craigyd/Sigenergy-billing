@@ -108,7 +108,8 @@ python3 -m venv .venv
 PORT=5050 .venv/bin/python server.py
 ```
 
-Then open <http://localhost:5050/>. It uses 5050 because macOS's AirPlay Receiver
+Then open <http://localhost:5050/>. Or double-click `Start_Dashboard.command` in Finder:
+it does all of that and opens a browser. It uses 5050 because macOS's AirPlay Receiver
 already has port 5000. When macOS asks whether Python may accept incoming connections,
 allow it if you want to open it from a phone at `http://<the-mac's-ip>:5050/`.
 
@@ -450,8 +451,9 @@ it centres on your time zone. The pictures are NASA's Blue Marble (December 2004
 Black Marble (2012), from NASA Earth Observatory, shrunk to 2048 x 1024.
 
 The telescope, top right, hides the page and leaves just the globe. Drag it, or use
-the arrow keys, to turn it; the sunlight stays where it really is. Press the telescope
-again, or Escape, to bring the page back and the view home.
+the arrow keys, to turn it; the sunlight stays where it really is. Pinch, scroll, or
+press + and - to zoom. Press the telescope again, or Escape, to bring the page back
+and the view home.
 
 <img src="docs/screenshot-globe.png" alt="Only the globe: Australia and New Zealand in daylight, the night side to the east, and stars" width="620">
 

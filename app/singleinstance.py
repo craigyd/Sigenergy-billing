@@ -45,9 +45,8 @@ class SingleInstance:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             handle.close()
-            raise AlreadyRunning(
-                "Another copy of the dashboard is already running. Open "
-                "http://localhost:5000/ instead of starting a second one.")
+            # No address here: only the caller knows which port it serves on.
+            raise AlreadyRunning("Another copy of the dashboard is already running.")
         handle.seek(0)
         handle.write("%-16s" % os.getpid())
         handle.flush()

@@ -89,6 +89,15 @@ class DashboardLifecycleTests(unittest.TestCase):
         _dash, started = self.start()
         self.assertFalse(started, "two copies would double-count in power mode")
 
+    def test_the_second_copy_points_at_the_port_the_first_is_on(self):
+        """On a Mac the dashboard runs on 5050; sending people to 5000 opens AirPlay."""
+        self.start()
+        said = []
+        server.Dashboard(log=said.append).start()
+        self.assertEqual(len(said), 1)
+        self.assertIn("http://localhost:%d/" % self.port, said[0])
+        self.assertIn("already running", said[0])
+
     def test_stopping_releases_the_lock_so_it_can_start_again(self):
         dash, _ = self.start()
         self.stop_promptly(dash)

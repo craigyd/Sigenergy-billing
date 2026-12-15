@@ -71,6 +71,8 @@ canvas.earth.shown { opacity: 1; transition: opacity 1.2s ease-out; }
 .secret-toggle:hover, .secret-toggle:focus-visible { opacity: 1; border-color: var(--line); }
 .secret-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 body.secret > :not(canvas.earth):not(.secret-toggle) { opacity: 0; visibility: hidden; }
+/* The hidden page still has its height; without this its scroll bar shows over space. */
+body.secret { overflow: hidden; }
 body.secret .secret-toggle { opacity: 0.35; }
 body.secret canvas.earth { z-index: 30; pointer-events: auto; cursor: grab; touch-action: none; }
 body.secret canvas.earth.turning { cursor: grabbing; }

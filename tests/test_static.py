@@ -637,7 +637,9 @@ def _earth(functions, call):
     """Run some of earth.js's own functions under node; returns the printed JSON."""
     with open(os.path.join(STATIC, "earth.js"), encoding="utf-8") as fh:
         body = fh.read()
-    script = "\n".join([_function_source(body, name) for name in functions]
+    # Its one-line constants come along, so functions that use them run as written.
+    constants = re.findall(r"(?m)^const [A-Z_]+ = [^\n]*;$", body)
+    script = "\n".join(constants + [_function_source(body, name) for name in functions]
                        + ["console.log(JSON.stringify(%s));" % call])
     result = subprocess.run([_node(), "-e", script], capture_output=True, encoding="utf-8")
     if result.returncode:
@@ -718,6 +720,53 @@ class EarthTests(unittest.TestCase):
             self.assertLess(got["radius"] * 2, short * 1.25)
             self.assertEqual((got["x"], got["y"]), (width / 2, height / 2))
 
+    def test_zooming_scales_the_globe_about_the_centre(self):
+        plain = _earth(["globePlacement"], "globePlacement(1000, 800)")
+        closer = _earth(["globePlacement"], "globePlacement(1000, 800, 2)")
+        self.assertEqual(closer["radius"], plain["radius"] * 2)
+        self.assertEqual((closer["x"], closer["y"]), (plain["x"], plain["y"]))
+
+    def test_zoom_stops_at_the_whole_globe_and_before_the_pictures_blur(self):
+        self.assertAlmostEqual(_earth(["zoomBy"], "zoomBy(1, 1.5)"), 1.5)
+        self.assertEqual(_earth(["zoomBy"], "zoomBy(3, 10)"), 4)
+        self.assertEqual(_earth(["zoomBy"], "zoomBy(1, 0.01)"), 0.4)
+        # At the far end the whole globe fits on the screen with space around it.
+        smallest = _earth(["globePlacement"], "globePlacement(1000, 800, 0.4)")
+        self.assertLess(smallest["radius"] * 2, 800)
+
+    def test_scrolling_up_or_spreading_a_pinch_zooms_in(self):
+        self.assertGreater(_earth(["wheelFactor"], "wheelFactor(-100, 0)"), 1)
+        self.assertLess(_earth(["wheelFactor"], "wheelFactor(100, 0)"), 1)
+        # Up then down by the same amount lands where it started.
+        self.assertAlmostEqual(_earth(["wheelFactor"], "wheelFactor(-100, 0) * wheelFactor(100, 0)"), 1)
+        # A wheel counted in lines zooms like the same distance in pixels.
+        self.assertAlmostEqual(_earth(["wheelFactor"], "wheelFactor(3, 1)"),
+                               _earth(["wheelFactor"], "wheelFactor(48, 0)"))
+
+    def fingers(self, a0, b0, a1, b1):
+        pts = lambda p: "{x: %s, y: %s}" % p
+        return _earth(["twoFingers"], "twoFingers(%s, %s, %s, %s)"
+                      % (pts(a0), pts(b0), pts(a1), pts(b1)))
+
+    def test_two_fingers_spreading_zoom_in_and_moving_together_turn_it(self):
+        spread = self.fingers((100, 100), (200, 100), (50, 100), (250, 100))
+        self.assertAlmostEqual(spread["factor"], 2)
+        self.assertEqual((spread["dx"], spread["dy"]), (0, 0))
+        moved = self.fingers((100, 100), (200, 100), (130, 80), (230, 80))
+        self.assertAlmostEqual(moved["factor"], 1)
+        self.assertEqual((moved["dx"], moved["dy"]), (30, -20))
+        # Fingers landing on the same spot do not divide by nothing.
+        self.assertEqual(self.fingers((5, 5), (5, 5), (5, 5), (5, 5))["factor"], 1)
+
+    def test_leaving_globe_only_puts_the_zoom_back(self):
+        with open(os.path.join(STATIC, "earth.js"), encoding="utf-8") as fh:
+            body = fh.read()
+        self.assertIn('document.addEventListener("earth-home", () => { stop(); view = home; zoom = 1; draw(); });',
+                      body)
+        # Without passive: false the browser ignores preventDefault, and a
+        # trackpad pinch zooms the whole page instead of the globe.
+        self.assertIn("}, { passive: false });", body)
+
     def test_secret_hides_the_page_and_shows_it_again(self):
         script = (
             "(() => { const classes = new Set(); const attrs = {};"
@@ -765,6 +814,7 @@ class EarthTests(unittest.TestCase):
         with open(os.path.join(STATIC, "styles.css"), encoding="utf-8") as fh:
             css = fh.read()
         self.assertIn("body.secret > :not(canvas.earth):not(.secret-toggle) { opacity: 0; visibility: hidden; }", css)
+        self.assertIn("body.secret { overflow: hidden; }", css)
         with open(os.path.join(STATIC, "earth.js"), encoding="utf-8") as fh:
             body = fh.read()
         self.assertIn('button.className = "secret-toggle";', body)
@@ -871,6 +921,88 @@ class LauncherTests(unittest.TestCase):
         # `timeout` fails outright when stdin is redirected, which it is
         # whenever the launcher is run from a shell rather than double-clicked.
         self.assertNotIn("timeout /t", body)
+
+
+class MacLauncherTests(unittest.TestCase):
+    """Start_Dashboard.command, the Mac twin of Start_Dashboard.bat.
+
+    Finder runs it only if git checks it out executable and with Unix line
+    endings: a CR after #!/bin/bash and it fails with "bad interpreter".
+    """
+
+    PATH = os.path.join(HERE, "Start_Dashboard.command")
+
+    def body(self):
+        with open(self.PATH, "rb") as fh:
+            return fh.read()
+
+    def test_it_uses_unix_line_endings(self):
+        body = self.body()
+        self.assertTrue(body.startswith(b"#!/bin/bash\n"))
+        self.assertNotIn(b"\r", body)
+
+    def test_git_checks_it_out_executable(self):
+        git = shutil.which("git")
+        if not git or not os.path.isdir(os.path.join(HERE, ".git")):
+            self.skipTest("not a git checkout")
+        listed = subprocess.run([git, "ls-files", "-s", "Start_Dashboard.command"],
+                                cwd=HERE, capture_output=True, encoding="utf-8").stdout
+        if not listed:
+            self.skipTest("not committed yet")
+        self.assertTrue(listed.startswith("100755"), listed)
+
+    def test_git_keeps_its_line_endings(self):
+        with open(os.path.join(HERE, ".gitattributes"), encoding="utf-8") as fh:
+            self.assertRegex(fh.read(), r"(?m)^\*\.command\s+text eol=lf$")
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash"),
+                     "needs a Unix bash and venv layout (runs in the Docker build)")
+    def test_first_run_builds_the_environment_then_starts_on_5050(self):
+        import tempfile
+        import time
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        shutil.copy(self.PATH, folder)
+        # Nothing to download, so this runs offline.
+        open(os.path.join(folder, "requirements.txt"), "w").close()
+        with open(os.path.join(folder, "server.py"), "w") as fh:
+            fh.write("import os, sys\n"
+                     "open('ran', 'a').write(os.environ['PORT'] + ' ' + sys.prefix + '\\n')\n")
+        # A stand-in for macOS's `open`, which would start the browser.
+        bin_dir = os.path.join(folder, "fake-bin")
+        os.mkdir(bin_dir)
+        opener = os.path.join(bin_dir, "open")
+        with open(opener, "w") as fh:
+            fh.write('#!/bin/sh\necho "$1" >> "%s"\n' % os.path.join(folder, "opened"))
+        os.chmod(opener, 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
+
+        def run():
+            return subprocess.run(["bash", os.path.join(folder, "Start_Dashboard.command")],
+                                  cwd="/", env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, encoding="utf-8", timeout=180)
+
+        first = run()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("First run", first.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(folder, ".venv", "installed")))
+        with open(os.path.join(folder, "ran")) as fh:
+            port, prefix = fh.read().split()
+        self.assertEqual(port, "5050")
+        self.assertEqual(os.path.realpath(prefix),
+                         os.path.realpath(os.path.join(folder, ".venv")),
+                         "the server must run from the local environment")
+
+        second = run()
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertNotIn("First run", second.stdout, "the environment is built once")
+
+        opened = os.path.join(folder, "opened")
+        deadline = time.time() + 10
+        while time.time() < deadline and not os.path.exists(opened):
+            time.sleep(0.2)
+        with open(opened) as fh:
+            self.assertEqual(fh.readline().strip(), "http://localhost:5050/")
 
 
 class ExampleConfigTests(unittest.TestCase):

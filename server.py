@@ -71,7 +71,8 @@ class Dashboard:
         try:
             self._lock.acquire()
         except AlreadyRunning as exc:
-            self.log(str(exc))
+            self.log("%s Open http://localhost:%d/ instead of starting a second one."
+                     % (exc, port()))
             self._lock = None
             return False
 

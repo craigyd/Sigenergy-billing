@@ -67,9 +67,38 @@ function standardOffset(year) {
 
 // Where the globe sits on a screen: centred, slightly larger than the shorter
 // side, so its edge just runs off it. Device pixels, y measured from the bottom.
-function globePlacement(width, height) {
-  const radius = Math.round(Math.min(width, height) * 0.56);
+// Zoom scales it about the centre; 1 is the background's own size.
+function globePlacement(width, height, zoom = 1) {
+  const radius = Math.round(Math.min(width, height) * 0.56 * zoom);
   return { x: width / 2, y: height * 0.5, radius };
+}
+
+// From the whole globe with space around it, in to about where the pictures
+// start to blur (they hold roughly six pixels a degree).
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 4;
+
+function zoomBy(zoom, factor) {
+  return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom * factor));
+}
+
+// A mouse wheel notch or a trackpad pinch (which browsers send as a wheel with
+// Ctrl held) as a zoom factor: scrolling up, or spreading, zooms in. Some
+// browsers count in lines rather than pixels.
+function wheelFactor(deltaY, deltaMode) {
+  const px = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY;
+  return Math.exp(-px * 0.002);
+}
+
+// Two fingers moving from a0, b0 to a1, b1: how much they spread (the zoom
+// factor) and how far the point between them moved (the turn).
+function twoFingers(a0, b0, a1, b1) {
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  return {
+    factor: apart(a1, b1) / apart(a0, b0),
+    dx: (a1.x + b1.x - a0.x - b0.x) / 2,
+    dy: (a1.y + b1.y - a0.y - b0.y) / 2,
+  };
 }
 
 // Turning the globe by hand: the point under the pointer follows it, so a drag
@@ -86,6 +115,8 @@ function dragView(view, dxCss, dyCss, radiusCss) {
 
 // The arrow keys turn it a step at a time: the same as dragging that way.
 const ARROW_DRAG = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+// And + and - zoom it.
+const KEY_ZOOM = { "+": 1.25, "=": 1.25, "-": 0.8, _: 0.8 };
 
 // The telescope, top right: hides the page so only the globe shows, and lets it
 // be turned. Pressing it again, or Escape, brings the page back, over home.
@@ -224,6 +255,7 @@ async function startEarth() {
   }
   const home = homeFrom(location, standardOffset(new Date().getFullYear()));
   let view = home;
+  let zoom = 1;
 
   let images;
   try {
@@ -264,7 +296,7 @@ async function startEarth() {
       canvas.height = height;
     }
     gl.viewport(0, 0, width, height);
-    const globe = globePlacement(width, height);
+    const globe = globePlacement(width, height, zoom);
     gl.uniform3f(at("uGlobe"), globe.x, globe.y, globe.radius);
     gl.uniform1f(at("uPixel"), ratio);
     const sun = sunPosition(new Date());
@@ -280,34 +312,64 @@ async function startEarth() {
   canvas.classList.add("shown");
   addSecretButton();
 
-  // Turning it by hand, only while the page is hidden.
+  // Turning and zooming it by hand, only while the page is hidden. One finger
+  // or the mouse turns it; two fingers pinch to zoom and turn together.
   const turnable = () => document.body.classList.contains("secret");
-  const radiusCss = () => globePlacement(window.innerWidth, window.innerHeight).radius;
-  let last = null;
+  const radiusCss = () => globePlacement(window.innerWidth, window.innerHeight, zoom).radius;
+  const fingers = new Map(); // pointer id -> where it was last seen
   canvas.addEventListener("pointerdown", (event) => {
     if (!turnable()) return;
-    last = { x: event.clientX, y: event.clientY };
-    canvas.setPointerCapture(event.pointerId);
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     canvas.classList.add("turning");
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch (err) {
+      /* the pointer already lifted: nothing to follow */
+    }
   });
   canvas.addEventListener("pointermove", (event) => {
-    if (!last) return;
-    view = dragView(view, event.clientX - last.x, event.clientY - last.y, radiusCss());
-    last = { x: event.clientX, y: event.clientY };
+    const before = fingers.get(event.pointerId);
+    if (!before) return;
+    const now = { x: event.clientX, y: event.clientY };
+    if (fingers.size === 1) {
+      view = dragView(view, now.x - before.x, now.y - before.y, radiusCss());
+    } else {
+      const other = [...fingers].find(([id]) => id !== event.pointerId)[1];
+      const move = twoFingers(before, other, now, other);
+      zoom = zoomBy(zoom, move.factor);
+      view = dragView(view, move.dx, move.dy, radiusCss());
+    }
+    fingers.set(event.pointerId, now);
     draw();
   });
-  const stop = () => { last = null; canvas.classList.remove("turning"); };
-  canvas.addEventListener("pointerup", stop);
-  canvas.addEventListener("pointercancel", stop);
+  const lift = (event) => {
+    fingers.delete(event.pointerId);
+    if (fingers.size === 0) canvas.classList.remove("turning");
+  };
+  canvas.addEventListener("pointerup", lift);
+  canvas.addEventListener("pointercancel", lift);
+  canvas.addEventListener("wheel", (event) => {
+    if (!turnable()) return;
+    event.preventDefault(); // or a trackpad pinch zooms the whole page
+    zoom = zoomBy(zoom, wheelFactor(event.deltaY, event.deltaMode));
+    draw();
+  }, { passive: false });
+  const stop = () => { fingers.clear(); canvas.classList.remove("turning"); };
   document.addEventListener("keydown", (event) => {
+    if (!turnable()) return;
     const step = ARROW_DRAG[event.key];
-    if (!step || !turnable()) return;
+    const factor = KEY_ZOOM[event.key];
+    if (!step && !factor) return;
     event.preventDefault();
-    const px = radiusCss() * rad(5); // five degrees a press
-    view = dragView(view, step[0] * px, step[1] * px, radiusCss());
+    if (factor) {
+      zoom = zoomBy(zoom, factor);
+    } else {
+      const px = radiusCss() * rad(5); // five degrees a press
+      view = dragView(view, step[0] * px, step[1] * px, radiusCss());
+    }
     draw();
   });
-  document.addEventListener("earth-home", () => { stop(); view = home; draw(); });
+  document.addEventListener("earth-home", () => { stop(); view = home; zoom = 1; draw(); });
   window.addEventListener("resize", draw);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) draw(); });
   setInterval(() => { if (!document.hidden) draw(); }, EARTH_REDRAW_MS);
