@@ -15,7 +15,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = os.path.join(HERE, "static")
-SCRIPTS = ["dashboard.js", "settings.js"]
+SCRIPTS = ["dashboard.js", "settings.js", "earth.js"]
 PAGES = ["index.html", "settings.html"]
 
 
@@ -633,6 +633,144 @@ class ExpectedTodayTests(unittest.TestCase):
         self.assertEqual(self.text({"state": "ok", "today": None}), "")
 
 
+def _earth(functions, call):
+    """Run some of earth.js's own functions under node; returns the printed JSON."""
+    with open(os.path.join(STATIC, "earth.js"), encoding="utf-8") as fh:
+        body = fh.read()
+    script = "\n".join([_function_source(body, name) for name in functions]
+                       + ["console.log(JSON.stringify(%s));" % call])
+    result = subprocess.run([_node(), "-e", script], capture_output=True, encoding="utf-8")
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
+class EarthTests(unittest.TestCase):
+    """The background globe: where the Sun is, and which way up the view is."""
+
+    WELLINGTON = (-41.29, 174.78)
+
+    def sun(self, when):
+        return _earth(["rad", "sunPosition"], 'sunPosition(new Date("%s"))' % when)
+
+    def is_lit(self, place, when):
+        dot = _earth(["rad", "sunPosition", "toVector"],
+                     '(() => { const s = sunPosition(new Date("%s")); const a = toVector(s.lat, s.lon);'
+                     ' const b = toVector(%s, %s); return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; })()'
+                     % (when, place[0], place[1]))
+        return dot > 0
+
+    def test_the_sun_is_over_the_tropic_of_capricorn_at_the_december_solstice(self):
+        self.assertAlmostEqual(self.sun("2026-12-21T20:50:00Z")["lat"], -23.44, delta=0.05)
+        self.assertAlmostEqual(self.sun("2027-06-21T14:10:00Z")["lat"], 23.44, delta=0.05)
+        self.assertAlmostEqual(self.sun("2027-03-20T20:24:00Z")["lat"], 0, delta=0.05)
+
+    def test_the_sun_crosses_greenwich_just_before_noon_utc_in_mid_december(self):
+        """Sundials run about 5 minutes fast in mid-December, so at 12:00 UTC the
+        Sun is already about 1.2 degrees west of Greenwich."""
+        self.assertAlmostEqual(self.sun("2026-12-15T12:00:00Z")["lon"], -1.22, delta=0.25)
+
+    def test_the_sun_moves_west_fifteen_degrees_an_hour(self):
+        self.assertAlmostEqual(self.sun("2026-12-15T18:00:00Z")["lon"], -91.22, delta=0.3)
+        self.assertAlmostEqual(self.sun("2026-12-15T00:00:00Z")["lon"], 178.8, delta=0.3)
+
+    def test_home_is_lit_by_day_and_dark_at_night(self):
+        self.assertTrue(self.is_lit(self.WELLINGTON, "2026-12-15T01:00:00Z"))    # 2 pm NZDT
+        self.assertFalse(self.is_lit(self.WELLINGTON, "2026-12-15T12:00:00Z"))   # 1 am NZDT
+
+    def test_dawn_reaches_home_at_sunrise(self):
+        """Sunrise in Wellington on 15 December is about 5:43 am NZDT (16:43 UTC)."""
+        self.assertFalse(self.is_lit(self.WELLINGTON, "2026-12-14T16:25:00Z"))
+        self.assertTrue(self.is_lit(self.WELLINGTON, "2026-12-14T17:00:00Z"))
+
+    def test_the_view_is_not_mirrored(self):
+        """East to the right of north, looking down from above home: east x north
+        must point out of the screen, or the whole map is drawn back to front."""
+        b = _earth(["rad", "toVector", "viewBasis"], "viewBasis(%s, %s)" % self.WELLINGTON)
+        e, n, o = b["east"], b["north"], b["out"]
+        cross = [e[1] * n[2] - e[2] * n[1], e[2] * n[0] - e[0] * n[2], e[0] * n[1] - e[1] * n[0]]
+        for got, want in zip(cross, o):
+            self.assertAlmostEqual(got, want, places=9)
+        for a, c in ((e, n), (e, o), (n, o)):
+            self.assertAlmostEqual(sum(x * y for x, y in zip(a, c)), 0, places=9)
+
+    def test_north_is_up_and_east_is_east(self):
+        b = _earth(["rad", "toVector", "viewBasis"], "viewBasis(0, 0)")
+        self.assertEqual([round(v, 9) for v in b["north"]], [0, 0, 1])
+        self.assertEqual([round(v, 9) for v in b["east"]], [0, 1, 0])
+
+    def test_home_comes_from_settings(self):
+        got = _earth(["homeFrom"], "homeFrom({latitude: -41.29, longitude: 174.78}, -720)")
+        self.assertEqual(got, {"lat": -41.29, "lon": 174.78})
+
+    def test_without_a_location_the_time_zone_points_at_home(self):
+        self.assertEqual(_earth(["homeFrom"], "homeFrom(null, -720)"), {"lat": 0, "lon": 180})
+        self.assertEqual(_earth(["homeFrom"], "homeFrom({latitude: null, longitude: null}, 300)"),
+                         {"lat": 0, "lon": -75})
+        self.assertEqual(_earth(["homeFrom"], "homeFrom(null, -765)"), {"lat": 0, "lon": -168.75})
+
+    def test_the_globe_just_overfills_the_short_side_and_is_centred(self):
+        for width, height in ((780, 1688), (1920, 1080)):
+            got = _earth(["globePlacement"], "globePlacement(%d, %d)" % (width, height))
+            short = min(width, height)
+            self.assertGreater(got["radius"] * 2, short)
+            self.assertLess(got["radius"] * 2, short * 1.25)
+            self.assertEqual((got["x"], got["y"]), (width / 2, height / 2))
+
+    def test_secret_hides_the_page_and_shows_it_again(self):
+        script = (
+            "(() => { const classes = new Set(); const attrs = {};"
+            " const sent = [];"
+            " global.document = {body: {classList: {toggle: (c, on) => on ? classes.add(c) : classes.delete(c),"
+            " contains: (c) => classes.has(c)}},"
+            " getElementById: () => ({setAttribute: (k, v) => (attrs[k] = v)}),"
+            " dispatchEvent: (e) => sent.push(e.type)};"
+            " setSecret(true); const on = [classes.has('secret'), attrs['aria-pressed'], sent.length];"
+            " setSecret(false); return [on, [classes.has('secret'), attrs['aria-pressed'], sent]]; })()")
+        # Leaving sends the globe back over home; going in leaves it where it is.
+        self.assertEqual(_earth(["setSecret"], script),
+                         [[True, "true", 0], [False, "false", ["earth-home"]]])
+
+    def drag(self, view, dx, dy, radius=100):
+        return _earth(["dragView"], "dragView(%s, %s, %s, %s)" % (json.dumps(view), dx, dy, radius))
+
+    def test_dragging_turns_the_globe_with_the_pointer(self):
+        start = {"lat": -41.29, "lon": 174.78}
+        # Right brings the west into view; down brings the north.
+        self.assertLess(self.drag(start, 50, 0)["lon"], 174.78)
+        self.assertGreater(self.drag(start, 0, 50)["lat"], -41.29)
+        # The point under the pointer follows it: a drag of one radius is one radian.
+        got = self.drag({"lat": 0, "lon": 0}, -100, 0)
+        self.assertAlmostEqual(got["lon"], 57.2958, places=3)
+        self.assertEqual(got["lat"], 0)
+        # Twice the radius on a bigger globe turns it the same amount.
+        self.assertAlmostEqual(self.drag({"lat": 0, "lon": 0}, -200, 0, 200)["lon"], 57.2958, places=3)
+
+    def test_dragging_wraps_round_and_stops_short_of_the_poles(self):
+        self.assertAlmostEqual(self.drag({"lat": 0, "lon": 170}, -100, 0)["lon"], -132.7042, places=3)
+        self.assertAlmostEqual(self.drag({"lat": 0, "lon": -170}, 100, 0)["lon"], 132.7042, places=3)
+        self.assertEqual(self.drag({"lat": 60, "lon": 0}, 0, 500)["lat"], 85)
+        self.assertEqual(self.drag({"lat": -60, "lon": 0}, 0, -500)["lat"], -85)
+
+    def test_the_globe_can_be_turned_only_while_the_page_is_hidden(self):
+        with open(os.path.join(STATIC, "styles.css"), encoding="utf-8") as fh:
+            css = fh.read()
+        self.assertIn("canvas.earth {\n  position: fixed; inset: 0; width: 100%; height: 100%;\n"
+                      "  z-index: -1; pointer-events: none;", css.replace("\r\n", "\n"))
+        # Raised above the page body, or the body takes every click (under the telescope at 40).
+        self.assertIn("body.secret canvas.earth { z-index: 30; pointer-events: auto;", css)
+
+    def test_secret_hides_everything_but_the_globe_and_its_button(self):
+        with open(os.path.join(STATIC, "styles.css"), encoding="utf-8") as fh:
+            css = fh.read()
+        self.assertIn("body.secret > :not(canvas.earth):not(.secret-toggle) { opacity: 0; visibility: hidden; }", css)
+        with open(os.path.join(STATIC, "earth.js"), encoding="utf-8") as fh:
+            body = fh.read()
+        self.assertIn('button.className = "secret-toggle";', body)
+        self.assertIn('event.key === "Escape"', body)
+
+
 class PageWiringTests(unittest.TestCase):
     """Every element the scripts reach for has to exist on the page.
 
@@ -667,6 +805,18 @@ class PageWiringTests(unittest.TestCase):
         for page, script in zip(PAGES, ["dashboard.js", "settings.js"]):
             with open(os.path.join(STATIC, page), encoding="utf-8") as fh:
                 self.assertIn(script, fh.read(), "%s does not load %s" % (page, script))
+
+    def test_both_pages_draw_the_earth_from_pictures_that_exist(self):
+        for page in PAGES:
+            with open(os.path.join(STATIC, page), encoding="utf-8") as fh:
+                self.assertIn('<script src="/static/earth.js"></script>', fh.read(), page)
+        with open(os.path.join(STATIC, "earth.js"), encoding="utf-8") as fh:
+            pictures = re.findall(r'"/static/(earth/[a-z]+\.jpg)"', fh.read())
+        self.assertEqual(sorted(pictures), ["earth/day.jpg", "earth/night.jpg"])
+        for picture in pictures:
+            path = os.path.join(STATIC, *picture.split("/"))
+            self.assertTrue(os.path.isfile(path), picture)
+            self.assertLess(os.path.getsize(path), 600 * 1024, "%s is too big to load quickly" % picture)
 
     def test_chart_library_is_vendored_not_fetched_from_the_internet(self):
         with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as fh:

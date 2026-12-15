@@ -53,8 +53,36 @@ h2 {
 
 a { color: var(--accent); }
 
+/* The Earth behind everything (earth.js); fades in once its pictures load. */
+canvas.earth {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  z-index: -1; pointer-events: none; opacity: 0;
+}
+canvas.earth.shown { opacity: 1; transition: opacity 1.2s ease-out; }
+@media (prefers-reduced-motion: reduce) { canvas.earth.shown { transition: none; } }
+
+/* The telescope: everything but the globe is hidden. Under the Live panel (z 50). */
+.secret-toggle {
+  position: fixed; top: 10px; right: 10px; z-index: 40;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0; border-radius: 50%;
+  background: transparent; border-color: transparent; color: var(--muted); opacity: 0.55;
+}
+.secret-toggle:hover, .secret-toggle:focus-visible { opacity: 1; border-color: var(--line); }
+.secret-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+body.secret > :not(canvas.earth):not(.secret-toggle) { opacity: 0; visibility: hidden; }
+body.secret .secret-toggle { opacity: 0.35; }
+body.secret canvas.earth { z-index: 30; pointer-events: auto; cursor: grab; touch-action: none; }
+body.secret canvas.earth.turning { cursor: grabbing; }
+body.secret .secret-toggle:hover, body.secret .secret-toggle:focus-visible { opacity: 1; }
+/* Below this width the page reaches the corner, so it moves down to clear the button. */
+@media (max-width: 1140px) { body { padding-top: 52px; } }
+
 .card {
-  background: var(--panel);
+  background: rgba(15, 23, 42, 0.58);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(148, 163, 184, 0.12);
   border-radius: 12px;
   padding: 24px;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);

@@ -382,6 +382,19 @@ python -m unittest discover -s tests
 Covers the band and day splitting, counter resets, the daylight-saving cases, the
 pricing, billing-cycle boundaries and config validation.
 
+## The Earth behind the page
+
+The background is the Earth seen from above your location, lit where the Sun really is:
+daylight on one side, city lights on the other, redrawn every minute. Without a location
+it centres on your time zone. The pictures are NASA's Blue Marble (December 2004) and
+Black Marble (2012), from NASA Earth Observatory, shrunk to 2048 x 1024.
+
+The telescope, top right, hides the page and leaves just the globe. Drag it, or use
+the arrow keys, to turn it; the sunlight stays where it really is. Press the telescope
+again, or Escape, to bring the page back and the view home.
+
+<img src="docs/screenshot-globe.png" alt="Only the globe: Australia and New Zealand in daylight, the night side to the east, and stars" width="620">
+
 ## Licence
 
 MIT - see [LICENSE](LICENSE). Use it, change it, share it.
