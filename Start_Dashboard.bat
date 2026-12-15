@@ -26,7 +26,7 @@ exit /b 0
 
 :nopython
 echo.
-echo Could not create the environment. Install Python 3.9 or newer from
+echo Could not create the environment. Install Python 3.10 or newer from
 echo python.org, tick "Add python.exe to PATH", then run this again.
 pause
 exit /b 1

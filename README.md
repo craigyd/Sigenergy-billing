@@ -90,6 +90,66 @@ python server.py
 Then open <http://localhost:5000/>. `Start_Dashboard.bat` does both steps and opens a
 browser. From a phone or tablet on the same network, use `http://<the-pc's-ip>:5000/`.
 
+**On a Mac:**
+
+It needs Python 3.10 or newer. The `python3` that comes with macOS is 3.9, which is too
+old for pymodbus, so install the current one from python.org or with `brew install python`.
+With the python.org installer, also double-click *Install Certificates.command* in its
+folder under Applications, or the weather forecast cannot download.
+Keep the folder out of Desktop, Documents and Downloads: macOS stops a background
+program reading those, which matters if you later keep it running (below).
+
+```
+cd ~
+git clone <this repository> solar-dashboard
+cd solar-dashboard
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+PORT=5050 .venv/bin/python server.py
+```
+
+Then open <http://localhost:5050/>. It uses 5050 because macOS's AirPlay Receiver
+already has port 5000. When macOS asks whether Python may accept incoming connections,
+allow it if you want to open it from a phone at `http://<the-mac's-ip>:5050/`.
+
+That copy stops when you close the Terminal window. To have it start at login and
+restart if it crashes, run this from the same folder:
+
+```
+mkdir -p data
+cat > ~/Library/LaunchAgents/local.solar-dashboard.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.solar-dashboard</string>
+  <key>ProgramArguments</key><array>
+    <string>$PWD/.venv/bin/python</string><string>$PWD/server.py</string>
+  </array>
+  <key>WorkingDirectory</key><string>$PWD</string>
+  <key>EnvironmentVariables</key><dict><key>PORT</key><string>5050</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$PWD/data/mac.log</string>
+  <key>StandardErrorPath</key><string>$PWD/data/mac.log</string>
+</dict></plist>
+EOF
+launchctl load ~/Library/LaunchAgents/local.solar-dashboard.plist
+```
+
+To remove it again (settings and readings are kept):
+
+```
+launchctl unload ~/Library/LaunchAgents/local.solar-dashboard.plist
+rm ~/Library/LaunchAgents/local.solar-dashboard.plist
+```
+
+Docker Desktop for Mac also works: use the Linux steps above unchanged.
+
+Either way it only records while the Mac is awake. Turn on *Prevent automatic sleeping
+when the display is off* in System Settings, under Energy (or Battery, then Options, on
+a laptop). With lifetime counters nothing is lost while it sleeps: the next reading
+picks up the total. Reading grid power, the time asleep is not counted.
+
 ## Deploying from Windows to a Linux box
 
 `deploy-linux.ps1` builds it into a Docker container on a Linux box and checks it from
