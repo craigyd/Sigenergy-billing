@@ -545,6 +545,60 @@ function cycleRows(cycles) {
   }));
 }
 
+/* --- records: the best and worst whole days --- */
+
+const RECORD_LABELS = {
+  best_credit: "Best credit",
+  highest_cost: "Highest cost",
+  most_solar: "Most solar",
+  least_solar: "Least solar",
+  most_exported: "Most exported",
+};
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function recordDate(iso, thisYear) {
+  // "Tue 2 Dec", with the year only once it is not this one.
+  const [year, month, day] = iso.split("-").map(Number);
+  const weekday = WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+  return weekday + " " + shortDate(iso) + (year === thisYear ? "" : " " + year);
+}
+
+function recordsView(records, thisYear) {
+  // The label already says credit or cost, so the amount is just the money.
+  return (records || []).filter((r) => r && RECORD_LABELS[r.key]).map((r) => {
+    const isMoney = r.key === "best_credit" || r.key === "highest_cost";
+    const kinds = { best_credit: "credit", highest_cost: "payable",
+                    most_solar: "solar", least_solar: "solar" };
+    return {
+      label: RECORD_LABELS[r.key],
+      value: isMoney ? currency + Math.abs(r.value).toFixed(2) : r.value.toFixed(1) + " kWh",
+      kind: kinds[r.key] || "",
+      when: recordDate(r.day, thisYear),
+      isNew: !!r.new,
+    };
+  });
+}
+
+async function refreshRecords() {
+  let tiles = [];
+  try {
+    const data = await getJson("/api/records");
+    currency = data.currency_symbol || currency;
+    tiles = recordsView(data.records, new Date().getFullYear());
+  } catch (err) {
+    tiles = [];
+  }
+  // Hidden until there is a whole day to show, rather than an empty card.
+  $("records-card").hidden = tiles.length === 0;
+  $("records").innerHTML = tiles.map((tile) => `
+    <div class="record ${tile.isNew ? "new" : ""}" role="listitem">
+      ${tile.isNew ? '<span class="record-mark">New</span>' : ""}
+      <div class="record-label">${tile.label}</div>
+      <div class="record-value ${tile.kind}">${tile.value}</div>
+      <div class="record-when">${tile.when}</div>
+    </div>`).join("");
+}
+
 /* --- the next seven days --- */
 
 function amount(net) {
@@ -1032,6 +1086,7 @@ async function start() {
   await refreshHistory();
   await refreshDaily();
   await refreshOutlook();
+  await refreshRecords();
   setInterval(refreshLive, pollSeconds * 1000);
   // The forecast is fetched every few hours; checking every ten minutes is plenty.
   setInterval(refreshOutlook, 10 * 60 * 1000);
@@ -1039,6 +1094,7 @@ async function start() {
   setInterval(async () => {
     await refreshHistory();
     await refreshDaily();
+    await refreshRecords();
   }, Math.max(pollSeconds * 12, 60) * 1000);
 }
 

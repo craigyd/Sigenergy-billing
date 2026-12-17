@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 
 from flask import Blueprint, jsonify, request
 
-from . import billing, config, explorer, identify, meter, outlook, store
+from . import billing, config, explorer, identify, meter, outlook, records, store
 from .sampler import sampler
 from .weather import updater as weather
 
@@ -315,6 +315,43 @@ def outlook_week():
     result.update(ok=True, currency_symbol=cfg["retailer"]["currency_symbol"],
                   weather=weather.status())
     return jsonify(result)
+
+
+# Solar by day for every whole day so far. Worked out again only when a reading
+# is added before today or the day changes - not on every refresh.
+_solar_days = {"key": None, "days": {}}
+
+
+def _solar_by_day(cfg, first_day, today):
+    yesterday = today - timedelta(days=1)
+    if first_day is None or first_day > yesterday:
+        return {}
+    key = (today, cfg["sampling"]["interval_seconds"], cfg["sampling"]["max_kw"],
+           store.samples_signature(first_day, yesterday))
+    if _solar_days["key"] != key:
+        allocated = billing.allocate(store.extra_samples("solar_kwh", first_day, yesterday), [],
+                                     max_gap_seconds=cfg["sampling"]["interval_seconds"] * 6,
+                                     max_kw=cfg["sampling"]["max_kw"])
+        _solar_days.update(key=key, days=records.whole_counter_days(allocated, today))
+    return _solar_days["days"]
+
+
+@api.get("/records")
+def best_and_worst():
+    """The best and worst whole days since the first reading."""
+    try:
+        cfg = config.load()
+    except config.ConfigError as exc:
+        return _fail(str(exc), 409)
+    today = date.today()
+    first_day = store.first_sample_day()
+    cycles = _history_cycles(cfg["billing"]["cycle_start_day"], first_day)
+    rows = [row for start, end in cycles for row in _cycle(cfg, start, end)[0]]
+    return jsonify({
+        "ok": True,
+        "currency_symbol": cfg["retailer"]["currency_symbol"],
+        "records": records.build(rows, _solar_by_day(cfg, first_day, today), today),
+    })
 
 
 @api.get("/daily")

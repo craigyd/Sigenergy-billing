@@ -648,6 +648,59 @@ def _earth(functions, call):
 
 
 @unittest.skipIf(_node() is None, "node is not installed")
+class RecordsCardTests(unittest.TestCase):
+    """What the Records card shows for each record the server sends."""
+
+
+    def view(self, records, this_year=2026):
+        body = _dashboard()
+        pre = [body[body.index("const RECORD_LABELS"):body.index("};", body.index("const RECORD_LABELS")) + 2],
+               body[body.index("const WEEKDAYS"):body.index(";", body.index("const WEEKDAYS")) + 1]]
+        return _run_script(body, ["shortDate", "recordDate", "recordsView"],
+                           "recordsView(%s, %d)" % (json.dumps(records), this_year), pre=pre)
+
+    def test_each_record_reads_as_money_or_energy_with_its_day(self):
+        tiles = self.view([
+            {"key": "best_credit", "day": "2026-12-02", "value": -4.55},
+            {"key": "highest_cost", "day": "2026-10-05", "value": 3.2},
+            {"key": "most_solar", "day": "2026-11-30", "value": 56.0},
+            {"key": "least_solar", "day": "2026-12-09", "value": 7.46},
+            {"key": "most_exported", "day": "2026-12-02", "value": 41.2},
+        ])
+        self.assertEqual(tiles, [
+            {"label": "Best credit", "value": "$4.55", "kind": "credit", "when": "Wed 2 Dec", "isNew": False},
+            {"label": "Highest cost", "value": "$3.20", "kind": "payable", "when": "Mon 5 Oct", "isNew": False},
+            {"label": "Most solar", "value": "56.0 kWh", "kind": "solar", "when": "Mon 30 Nov", "isNew": False},
+            {"label": "Least solar", "value": "7.5 kWh", "kind": "solar", "when": "Wed 9 Dec", "isNew": False},
+            {"label": "Most exported", "value": "41.2 kWh", "kind": "", "when": "Wed 2 Dec", "isNew": False},
+        ])
+
+    def test_a_new_record_is_marked(self):
+        tiles = self.view([{"key": "most_solar", "day": "2026-12-16", "value": 61.0, "new": True},
+                           {"key": "least_solar", "day": "2026-12-11", "value": 9.0, "new": False}])
+        self.assertEqual([t["isNew"] for t in tiles], [True, False])
+        body = _dashboard()
+        self.assertIn("""${tile.isNew ? '<span class="record-mark">New</span>' : ""}""", body)
+
+    def test_a_record_from_another_year_says_which(self):
+        tiles = self.view([{"key": "most_solar", "day": "2026-12-31", "value": 50.0}], this_year=2027)
+        self.assertEqual(tiles[0]["when"], "Thu 31 Dec 2026")
+
+    def test_records_not_set_yet_are_left_out(self):
+        self.assertEqual(self.view([None, {"key": "most_solar", "day": "2026-12-01", "value": 9.0}, None])
+                         [0]["label"], "Most solar")
+        self.assertEqual(self.view([None, None]), [])
+        self.assertEqual(self.view(None), [])
+
+    def test_the_card_sits_after_the_daily_breakdown_and_starts_hidden(self):
+        with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertLess(page.index('id="chart-title"'), page.index('id="records-card"'))
+        self.assertLess(page.index('id="records-card"'), page.index('id="daily-table"'))
+        self.assertIn('<section class="card records" id="records-card" hidden>', page)
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
 class EarthTests(unittest.TestCase):
     """The background globe: where the Sun is, and which way up the view is."""
 

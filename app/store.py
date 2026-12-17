@@ -216,6 +216,29 @@ def samples_between(start_day, end_day):
             for r in rows]
 
 
+def extra_samples(name, start_day, end_day):
+    """One optional counter's readings covering [start_day, end_day].
+
+    The same shape as samples_between, with the counter in the import place and
+    nothing exported, so billing.allocate can split it into days the same way.
+    Readings taken before the counter was set up have no value and are skipped,
+    as are the ones either side of the window that lack it.
+    """
+    if name not in EXTRA_COLUMNS:
+        raise ValueError("no such counter: %s" % name)
+    conn = _connect()
+    start_ts = int(datetime.combine(start_day, datetime.min.time()).timestamp())
+    end_ts = int((datetime.combine(end_day, datetime.min.time())
+                  + timedelta(days=1)).timestamp())
+    rows = conn.execute(
+        "SELECT ts, {c} AS total FROM samples WHERE {c} IS NOT NULL "
+        "AND ts >= (SELECT COALESCE(MAX(ts), ?) FROM samples WHERE ts < ? AND {c} IS NOT NULL) "
+        "AND ts <= (SELECT COALESCE(MIN(ts), ?) FROM samples WHERE ts >= ? AND {c} IS NOT NULL) "
+        "ORDER BY ts".format(c=name),
+        (start_ts, start_ts, end_ts, end_ts)).fetchall()
+    return [(datetime.fromtimestamp(r["ts"]), r["ts"], r["total"], 0.0) for r in rows]
+
+
 def count():
     return _connect().execute("SELECT COUNT(*) AS n FROM samples").fetchone()["n"]
 

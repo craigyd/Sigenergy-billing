@@ -408,6 +408,16 @@ Each day is priced at the rates in force on that day - see *When your rates chan
 Editing the tariff itself reprices every day before your first rate change, which is
 right for correcting a mistake and wrong for a price rise.
 
+## Records
+
+Under the chart: the best credit and highest cost of any day, the most and least solar,
+and the most exported, each with its date. Only whole days count, so a day still going,
+the day recording began, or a day with gaps in its readings cannot set a record. Solar
+records need the *Solar generated* counter in Settings, and start from when it was set up.
+
+A record set in the last three days is tagged **New**, unless it is the first day on
+record and so has beaten nothing.
+
 ## How a day is worked out
 
 Readings are stored raw. Days, peak/off-peak split and money are all worked out when
