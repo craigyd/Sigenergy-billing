@@ -97,6 +97,22 @@ function liveText(status) {
     Math.abs(kw).toFixed(1) + " kW" };
 }
 
+// Energy crossing the meter at the peak rate: up while selling, down while buying.
+const PEAK_FLOW = {
+  "export": { kind: "export", label: "Peak export" },
+  "import": { kind: "import", label: "Peak import" },
+};
+
+function showPeakFlow(flow) {
+  const element = $("peak-flow");
+  const shown = PEAK_FLOW[flow];
+  element.hidden = !shown;
+  if (!shown) return;
+  element.className = "peak-flow " + shown.kind;
+  element.setAttribute("aria-label", shown.label);
+  element.title = shown.label;
+}
+
 function showLive(status) {
   const shown = liveText(status);
   const element = $("live-status");
@@ -294,6 +310,7 @@ async function refreshLive() {
     $("page-title").textContent = data.retailer + " Usage";
 
     showLive(data.status);
+    showPeakFlow(data.peak_flow);
     const totals = data.totals;
     const display = $("bill-display");
     const credit = totals.net < 0;
@@ -384,6 +401,7 @@ async function refreshLive() {
   } catch (err) {
     // Nothing answered, so nothing is known about the inverter either.
     showLive(undefined);
+    showPeakFlow(null);
     setBadge("problem", err.status === 409 ? "NOT SET UP" : "OFFLINE");
     if (err.status === 409) {
       showBanner("warn", err.message + " Open Settings to finish setting this up.");

@@ -153,6 +153,13 @@ def latest():
     }
 
 
+def recent_power(count):
+    """The last few readings' grid power, newest first."""
+    rows = _connect().execute(
+        "SELECT ts, power_kw FROM samples ORDER BY ts DESC LIMIT ?", (count,)).fetchall()
+    return [{"at": datetime.fromtimestamp(r["ts"]), "power_kw": r["power_kw"]} for r in rows]
+
+
 def save_weather(days, fetched_at):
     """Store daily weather rows: [{day, radiation_mj, temp_c, code, daylight_s, forecast}]."""
     conn = _connect()

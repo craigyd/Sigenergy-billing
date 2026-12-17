@@ -179,6 +179,17 @@ class HistoryEndpointTests(StoreCase):
         self.assertAlmostEqual(sum(d["net"] for d in live["days"]), live["totals"]["net"],
                                delta=0.01 * len(live["days"]))
 
+    def test_the_live_figures_say_when_the_grid_flows_at_the_peak_rate(self):
+        # Two fresh readings of 2 kW coming in, with peak time all day every day.
+        now = datetime.now()
+        store.add_sample(now - timedelta(seconds=80), 5000.0, 9000.0, power_kw=2.1)
+        store.add_sample(now - timedelta(seconds=20), 5000.1, 9000.0, power_kw=2.0)
+        self.assertEqual([r["power_kw"] for r in store.recent_power(2)], [2.0, 2.1])
+        self.assertIsNone(self.client.get("/api/live").get_json()["peak_flow"])
+        self.cfg["tariff"]["peak_windows"] = [
+            {"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "from": 0, "to": 1440}]
+        self.assertEqual(self.client.get("/api/live").get_json()["peak_flow"], "import")
+
     def test_a_rate_change_reprices_only_the_days_from_its_start(self):
         before = self.get()
         start = before["cycles"][-1]["start"]          # the first of this month

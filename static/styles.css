@@ -204,7 +204,19 @@ body.secret .secret-toggle:hover, body.secret .secret-toggle:focus-visible { opa
 .key-daily { background: repeating-linear-gradient(135deg, rgba(244, 63, 94, 0.7) 0 2px, rgba(244, 63, 94, 0.35) 2px 4px); }
 .key-export { background: #059669; }
 
-.today-tile { display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.today-tile { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+/* Peak time and the grid is really flowing: a glowing arrow, up for selling,
+   down for buying. */
+.peak-flow { position: absolute; top: 10px; right: 12px; width: 30px; height: 30px; }
+.peak-flow[hidden] { display: none; }
+.peak-flow svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.peak-flow.export { color: #34d399; filter: drop-shadow(0 0 3px rgba(52, 211, 153, 1)) drop-shadow(0 0 10px rgba(16, 185, 129, 0.8)); }
+.peak-flow.import { color: #fb7185; filter: drop-shadow(0 0 3px rgba(251, 113, 133, 1)) drop-shadow(0 0 10px rgba(244, 63, 94, 0.8)); }
+.peak-flow.import svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .peak-flow { animation: peak-glow 1.8s ease-in-out infinite alternate; }
+}
+@keyframes peak-glow { from { opacity: 0.55; } to { opacity: 1; } }
 .today-label { font-size: 13px; color: var(--muted); }
 .today-net { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .today-net.credit { color: var(--credit); }

@@ -416,6 +416,37 @@ def _live_status(latest, interval_seconds, now=None):
             "power_kw": latest["power_kw"] if fresh else None}
 
 
+# Below this the grid is only the battery's balancing jitter, not a real flow.
+PEAK_FLOW_KW = 0.1
+
+
+def _peak_flow(status, recent, windows, interval_seconds, now=None):
+    """'import' or 'export' while energy is crossing the meter at the peak rate.
+
+    `recent` is the last two readings, newest first. Both must be in peak time
+    and flowing the same way: while the battery covers the house the grid
+    reads near nothing, with a lone blip either way as it catches up after a
+    load changes, and neither is a real flow. None too when the newest
+    reading is stale.
+    """
+    if status.get("state") != "ok" or len(recent) < 2:
+        return None
+    newer, older = recent[0], recent[1]
+    if (newer["at"] - older["at"]).total_seconds() > max(3 * interval_seconds, 180):
+        return None
+    ways = set()
+    for reading in (newer, older):
+        kw = reading["power_kw"]
+        if kw is None or abs(kw) < PEAK_FLOW_KW:
+            return None
+        if billing.band_at(reading["at"], windows) != "peak":
+            return None
+        ways.add("import" if kw > 0 else "export")
+    if len(ways) != 1 or billing.band_at(now or datetime.now(), windows) != "peak":
+        return None
+    return ways.pop()
+
+
 @api.get("/live")
 def live():
     try:
@@ -427,6 +458,7 @@ def live():
     rows = _build_days(cfg, start, end)
     latest = store.latest()
     today_row = rows[-1] if rows else None
+    status = _live_status(latest, cfg["sampling"]["interval_seconds"])
 
     return jsonify({
         "ok": True,
@@ -449,7 +481,9 @@ def live():
         "days": [{"day": row["day"], "net": round(row["exact"]["net"], 2),
                   "no_data": row["no_data"]} for row in rows],
         "projection": _projection(rows, start, end),
-        "status": _live_status(latest, cfg["sampling"]["interval_seconds"]),
+        "status": status,
+        "peak_flow": _peak_flow(status, store.recent_power(2), cfg["tariff"]["peak_windows"],
+                                cfg["sampling"]["interval_seconds"]),
         "sampler": sampler.status(),
     })
 

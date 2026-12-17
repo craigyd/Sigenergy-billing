@@ -701,6 +701,51 @@ class RecordsCardTests(unittest.TestCase):
 
 
 @unittest.skipIf(_node() is None, "node is not installed")
+class PeakFlowArrowTests(unittest.TestCase):
+    """The glowing arrow on Today while the grid flows at the peak rate."""
+
+    def show(self, flow):
+        body = _dashboard()
+        pre = [body[body.index("const PEAK_FLOW"):body.index("};", body.index("const PEAK_FLOW")) + 2],
+               "const arrow = {hidden: true, className: '', title: '', attrs: {},"
+               " setAttribute(k, v) { this.attrs[k] = v; }};",
+               "const $ = (id) => { if (id !== 'peak-flow') throw new Error(id); return arrow; };"]
+        return _run_script(body, ["showPeakFlow"],
+                           "(showPeakFlow(%s), arrow)" % json.dumps(flow), pre=pre)
+
+    def test_selling_shows_the_export_arrow(self):
+        arrow = self.show("export")
+        self.assertEqual((arrow["hidden"], arrow["className"], arrow["title"], arrow["attrs"]),
+                         (False, "peak-flow export", "Peak export", {"aria-label": "Peak export"}))
+
+    def test_buying_shows_the_import_arrow(self):
+        arrow = self.show("import")
+        self.assertEqual((arrow["hidden"], arrow["className"], arrow["title"]),
+                         (False, "peak-flow import", "Peak import"))
+
+    def test_no_peak_flow_hides_it(self):
+        self.assertTrue(self.show(None)["hidden"])
+        self.assertTrue(self.show("sideways")["hidden"])
+
+    def test_it_is_refreshed_with_the_live_figures(self):
+        live = _function_source(_dashboard(), "refreshLive")
+        self.assertIn("showPeakFlow(data.peak_flow);", live)
+        # And cleared when the server does not answer, with the OFFLINE badge.
+        failed = live[live.index("} catch (err) {"):]
+        self.assertIn("showPeakFlow(null);", failed)
+
+    def test_it_sits_in_the_today_tile_and_points_down_for_buying(self):
+        with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        tile = page[page.index('<div class="today-tile">'):page.index('id="today-expected"')]
+        self.assertIn('<span class="peak-flow" id="peak-flow" role="img" hidden>', tile)
+        with open(os.path.join(STATIC, "styles.css"), encoding="utf-8") as fh:
+            css = fh.read()
+        self.assertIn(".peak-flow.import svg { transform: rotate(180deg); }", css)
+        self.assertIn(".peak-flow[hidden] { display: none; }", css)
+
+
+@unittest.skipIf(_node() is None, "node is not installed")
 class EarthTests(unittest.TestCase):
     """The background globe: where the Sun is, and which way up the view is."""
 

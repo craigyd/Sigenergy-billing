@@ -58,5 +58,68 @@ class LiveStatusTests(unittest.TestCase):
         self.assertEqual(self.status(reading(-5))["age_seconds"], 0)
 
 
+# Weekday mornings and evenings, as on a real Ecotricity plan.
+WINDOWS = [{"days": ["mon", "tue", "wed", "thu", "fri"], "from": 7 * 60, "to": 11 * 60},
+           {"days": ["mon", "tue", "wed", "thu", "fri"], "from": 17 * 60, "to": 21 * 60}]
+MONDAY_PEAK = datetime(2026, 12, 14, 8, 30)
+
+
+class PeakFlowTests(unittest.TestCase):
+    """The arrow on Today: energy crossing the meter at the peak rate."""
+
+    def flow(self, newer, older="same", now=MONDAY_PEAK, state="ok", gap=60):
+        """The two latest readings, `newer` taken 20 s before `now`."""
+        older = newer if older == "same" else older
+        recent = [{"at": now - timedelta(seconds=20), "power_kw": newer},
+                  {"at": now - timedelta(seconds=20 + gap), "power_kw": older}]
+        return api._peak_flow({"state": state, "age_seconds": 20, "power_kw": newer},
+                              recent, WINDOWS, 60, now=now)
+
+    def test_buying_and_selling_in_peak_time(self):
+        self.assertEqual(self.flow(1.8), "import")
+        self.assertEqual(self.flow(-3.4), "export")
+        self.assertEqual(self.flow(1.8, 0.4), "import")
+
+    def test_nothing_outside_peak_time(self):
+        self.assertIsNone(self.flow(1.8, now=datetime(2026, 12, 14, 12, 0)))      # Monday midday
+        self.assertIsNone(self.flow(-3.4, now=datetime(2026, 12, 19, 8, 30)))     # Saturday
+        self.assertIsNone(self.flow(1.8, now=datetime(2026, 12, 14, 11, 0, 30)))  # just after it ends
+        # Both readings from the last minute of peak, but peak is now over.
+        self.assertIsNone(self.flow(1.8, now=datetime(2026, 12, 14, 11, 0, 5)))
+        self.assertEqual(self.flow(1.8, now=datetime(2026, 12, 14, 17, 1, 30)), "import")
+
+    def test_readings_from_before_peak_began_do_not_count(self):
+        # A battery charging from the grid up to 17:00 is not buying at the peak rate.
+        self.assertIsNone(self.flow(5.0, now=datetime(2026, 12, 14, 17, 0, 10)))
+        self.assertIsNone(self.flow(5.0, now=datetime(2026, 12, 14, 17, 0, 50)))
+
+    def test_nothing_while_the_battery_covers_the_house(self):
+        # The grid then reads a few tens of watts either way, never a real flow.
+        for kw in (0.0, 0.03, -0.04, 0.09, -0.09):
+            self.assertIsNone(self.flow(kw), kw)
+        self.assertEqual(self.flow(0.1), "import")
+        self.assertEqual(self.flow(-0.1), "export")
+
+    def test_a_lone_blip_or_a_change_of_way_is_not_a_flow(self):
+        # The battery catching up after a kettle goes on: one reading, then nothing.
+        self.assertIsNone(self.flow(0.25, 0.01))
+        self.assertIsNone(self.flow(0.01, 0.25))
+        # Swinging one way then the other from minute to minute.
+        self.assertIsNone(self.flow(1.29, -0.79))
+        self.assertIsNone(self.flow(-0.67, 0.58))
+        self.assertIsNone(self.flow(1.8, None))
+
+    def test_nothing_when_the_readings_are_not_current(self):
+        self.assertIsNone(self.flow(2.0, state="down"))
+        self.assertIsNone(self.flow(None))
+        # The sampler stopped for a while between them.
+        self.assertIsNone(self.flow(2.0, gap=600))
+        self.assertEqual(self.flow(2.0, gap=180), "import")
+        # Only one reading so far.
+        self.assertIsNone(api._peak_flow({"state": "ok", "age_seconds": 20, "power_kw": 2.0},
+                                         [{"at": MONDAY_PEAK, "power_kw": 2.0}], WINDOWS, 60,
+                                         now=MONDAY_PEAK))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

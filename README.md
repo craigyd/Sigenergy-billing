@@ -390,6 +390,11 @@ rough guess.
 Today's own estimate moves to the Today tile, as *Expected*, under what the day has
 come to so far.
 
+In peak time a glowing arrow on the Today tile shows the grid flowing at the peak
+rate: up, green, while selling; down, red, while buying. It stays off while the battery
+covers the house: it needs two readings in a row over 0.1 kW the same way, so it
+shows a minute after a flow starts. It needs the grid power register.
+
 Weather is from [Open-Meteo](https://open-meteo.com), free for non-commercial use, and
 fetched every three hours.
 
